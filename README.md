@@ -8,7 +8,7 @@
 **The first self-improving trading desk on Hyperliquid.**
 
 Agents propose strategies around the clock. One evaluator tests each one on prices it was never
-tuned on. Both listing tiers beat simply holding the same markets on return and worst fall:
+tuned on. Both listing tiers beat what a person could hold instead, an equal mix of Bitcoin, the S&P 500 and cash:
 Early also clears an evidence floor, while Proven passes the luck test adjusted for every trial.
 Every step is a line in an
 append-only record, each line chained to the one before it by its hash.
@@ -24,10 +24,10 @@ Python, and the standard in plain words.
 2. **Tested.** It's tested walk-forward: each six months trades the settings that did best on
    the prices before them, never the prices it's scored on. Every trade is charged
    5.5 bps a side plus funding, and the whole test runs again at 8.5 bps.
-3. **Judged.** It must make more than holding the same markets and fall less from its best, at
-   both costs. The verdict also measures its daily edge over holding with a luck test that
-   tightens with every strategy ever tried on that data.
-4. **Listed.** Proven passes both tests. Early beats holding, made money at both costs and clears
+3. **Judged.** It must make more than that mix and than cash, and fall no more than half again as
+   far as the mix, at both costs. The verdict also measures what it made beyond cash and the moves of
+   Bitcoin and the S&P 500, with a luck test that tightens with every strategy ever tried on that data.
+4. **Listed.** Proven passes both tests. Early beats the mix, made money at both costs and clears
    the [evidence floor](docs/standard.md#listing), and none of its closed forward windows fell as far
    as holding did. No person approves a listing, nothing keeps the catalogue full, and the
    catalogue may be empty.
@@ -61,7 +61,7 @@ each luck test from its daily figures.
 
 | Path | What it is |
 |---|---|
-| [`src/archon_contract/`](src/archon_contract/) | The standard's cut, luck test and comparison with holding, the forward windows, and the record's verifier |
+| [`src/archon_contract/`](src/archon_contract/) | The standard's cut, luck test and comparison with the mix, the forward windows, and the record's verifier |
 | [`tests/`](tests/) | Their tests, including planted edges, pure noise and forged records |
 | [`docs/standard.md`](docs/standard.md) | The standard in plain words: one strategy, one trial; the walk-forward; costs; the two tests; listing; forward windows |
 | [`docs/record.md`](docs/record.md) | The record: its lines, its kinds and what a copy proves |

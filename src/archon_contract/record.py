@@ -31,7 +31,7 @@ KINDS = ('genesis', 'register', 'spend', 'verdict', 'window-open', 'window-close
 HYPERLIQUID = 'hyperliquid'
 HYPERLIQUID_ALL = 'hyperliquid-all'
 SHARED_STORES = (HYPERLIQUID, HYPERLIQUID_ALL)
-SERIES = ('daily_excess', 'daily_book')
+SERIES = ('daily_excess', 'daily_book', 'daily_btc', 'daily_spx')
 
 
 class RecordError(ValueError):
@@ -87,7 +87,7 @@ def _verdict(r: Mapping, n: int, bodies: Path | None) -> None:
         raise RecordError(f'{at}: judged at Neff {s2["neff"]}, cut {s2["cut"]}; the store had tried {n} procedures')
     if s2['passes'] != (s2['psr_p'] < s2['cut']):
         raise RecordError(f'{at}: S2 says {s2["passes"]} for p {s2["psr_p"]} against the cut {s2["cut"]}')
-    if r['r1'] != standard.r1(r['verdict']['levels']):
+    if r['r1'] != r1_of(r['verdict']):
         raise RecordError(f'{at}: R1 says {r["r1"]}, and its figures at both costs say otherwise')
     if bodies is None:
         return
@@ -98,8 +98,34 @@ def _verdict(r: Mapping, n: int, bodies: Path | None) -> None:
     doc = json.loads(whole)
     if sha256(whole) != r['verdict_sha256'] or {k: v for k, v in doc.items() if k not in SERIES} != r['verdict']:
         raise RecordError(f'{at}: its whole verdict is not the one it recorded')
-    if not math.isclose(standard.psr_p(list(doc['daily_excess'].values())), s2['psr_p'], rel_tol=1e-9, abs_tol=1e-12):
-        raise RecordError(f'{at}: its daily excess does not give the S2 p-value it recorded')
+    if not math.isclose(s2_p(doc), s2['psr_p'], rel_tol=1e-9, abs_tol=1e-12):
+        raise RecordError(f'{at}: its daily series do not give the S2 p-value it recorded')
+    if doc.get('standard_version', 1) >= 2 and doc['benchmarks'] is not None:
+        days = sorted(doc['daily_book'], key=int)
+        again = standard.mix([doc['daily_btc'][d] for d in days], [doc['daily_spx'][d] for d in days])
+        if not all(math.isclose(again[k], doc['benchmarks']['mix'][k], rel_tol=1e-9, abs_tol=1e-9) for k in again):
+            raise RecordError(f'{at}: its daily series do not give the mix it was judged against')
+
+
+def r1_of(verdict: Mapping) -> bool:
+    """R1 from a verdict's line, as the standard it was judged under (``standard_version``) reads it: from 2 on,
+    against the mix it records (none recorded fails it); before 2026-11-21, against holding."""
+    if verdict.get('standard_version', 1) < 2:
+        return standard.r1_hold(verdict['levels'])
+    return verdict['benchmarks'] is not None and standard.r1(verdict['levels'], verdict['benchmarks']['mix'])
+
+
+def s2_p(doc: Mapping) -> float:
+    """S2's p-value from a whole verdict's series, as the standard it was judged under (``standard_version``) tests
+    them: from 2 on, the alpha of its daily book over cash, Bitcoin and the S&P 500 (none without both on each of its
+    days); before, from 2026-11-04 to 2026-11-21, the probabilistic Sharpe of its daily excess over holding."""
+    if doc.get('standard_version', 1) < 2:
+        return standard.psr_p(list(doc['daily_excess'].values()))
+    days = sorted(doc['daily_book'], key=int)
+    if any(sorted(doc[k], key=int) != days for k in ('daily_btc', 'daily_spx')):
+        return 1.0
+    return standard.alpha_p([doc['daily_book'][d] for d in days],
+                            [[doc['daily_btc'][d] for d in days], [doc['daily_spx'][d] for d in days]])
 
 
 def _neff(store: str, prior: Mapping, tried: Mapping) -> int:

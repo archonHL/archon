@@ -33,6 +33,28 @@ def verdict_lines(tmp_path, n: int, *, r1=True):
             's2': {'psr_p': p, 'neff': n, 'cut': cut, 'passes': p < cut}}
 
 
+def version_2_line(tmp_path, n: int, *, btc_days=500):
+    """A verdict judged since 2026-11-21: R1 against the mix of Bitcoin, the S&P 500 and cash it records, and S2 the
+    alpha of its daily book over cash, Bitcoin and the S&P 500."""
+    rng = random.Random(6)
+    btc = [rng.gauss(0, 0.03) for _ in range(500)]
+    spx = [rng.gauss(0.0003, 0.01) for _ in range(500)]
+    book = [0.002 + 0.5 * b + 0.2 * x + rng.gauss(0, 0.01) for b, x in zip(btc, spx)]
+    levels = {str(fee): {'return_pct': 300.0, 'drawdown_pct': -20.0, 'cash_return_pct': 5.5,
+                         'hold': {'return_pct': 25.0, 'drawdown_pct': -40.0}}
+              for fee in (standard.FEE_BPS, standard.STRESS_FEE_BPS)}
+    p, cut, mix = standard.alpha_p(book, [btc, spx]), standard.sidak(n), standard.mix(btc, spx)
+    doc = {'standard_version': 2, 'levels': levels, 's2': {'psr_p': p}, 'benchmarks': {'mix': mix}}
+    whole = json.dumps({**doc, 'daily_book': {str(i): x for i, x in enumerate(book)},
+                        'daily_btc': {str(i): x for i, x in enumerate(btc[:btc_days])},
+                        'daily_spx': {str(i): x for i, x in enumerate(spx)}}, sort_keys=True).encode()
+    bodies = tmp_path / 'verdicts'
+    bodies.mkdir(exist_ok=True)
+    (bodies / f'{record.sha256(whole)}.json').write_bytes(whole)
+    return {'store': STORE, 'procedure_hash': PROC, 'r1': standard.r1(levels, mix), 'verdict': doc,
+            'verdict_sha256': record.sha256(whole), 's2': {'psr_p': p, 'neff': n, 'cut': cut, 'passes': p < cut}}
+
+
 def write(tmp_path, lines, name='record.jsonl'):
     path = tmp_path / name
     for kind, body, when in lines:
@@ -176,6 +198,17 @@ def test_a_verdict_body_must_match_its_line_and_its_p_value(path, tmp_path):
     with pytest.raises(record.RecordError, match='missing'):
         record.check(found, tmp_path / 'verdicts')
     assert record.check(found)['verdicts'] == 1  # without the bodies, the line alone
+
+
+def test_a_verdict_since_2026_11_21_is_checked_on_its_mix_and_alpha(tmp_path):
+    lines = base(tmp_path)[:3]
+    found = record.rows(write(tmp_path, [*lines, ('verdict', version_2_line(tmp_path, 3), OPENED)]).read_bytes())
+    assert found[3]['r1'] and found[3]['s2']['passes'] and record.check(found, tmp_path / 'verdicts')['verdicts'] == 1
+    # A Bitcoin series short of a day gives no alpha, so a line that claims one is refused.
+    short = record.rows(write(tmp_path, [*lines, ('verdict', version_2_line(tmp_path, 3, btc_days=499), OPENED)],
+                              name='short.jsonl').read_bytes())
+    with pytest.raises(record.RecordError, match='do not give the S2 p-value'):
+        record.check(short, tmp_path / 'verdicts')
 
 
 def test_a_window_must_open_before_its_first_bar_and_run_its_days(tmp_path):

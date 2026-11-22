@@ -59,7 +59,9 @@ A count looks like this:
   either store. Other stores keep separate counts; counting the same strategy on both
   Hyperliquid stores adds two evaluations, even if only one reaches a verdict.
 - With the whole verdicts in a `verdicts` folder beside the record, each matches its sha256 and
-  its line, and its S2 p-value is recomputed from its daily figures.
+  its line, and its S2 p-value is recomputed from its daily figures, as the standard it was judged
+  under reads them: the strategy's and Bitcoin's daily returns from 2026-11-21, its daily excess
+  over holding before.
 - Each window opened before its first bar, runs 50 days, closed only after it
   ended, was compared with its strategy's latest verdict, and withdrew its strategy exactly when
   the standard says it must. Its withdrawal and close rows must name the procedure in its opening.

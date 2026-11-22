@@ -28,7 +28,7 @@ def verify(path: Path, bodies: Path | None) -> int:
     head = record.sha256(path.read_bytes().rstrip(b'\n').rsplit(b'\n', 1)[-1])
     print(f'chain     {len(found)} lines, head {head}')
     print(f'verdicts  {seen["verdicts"]} as the standard says'
-          + (', each S2 recomputed from its daily excess' if bodies else ''))
+          + (', each S2 recomputed from its daily series' if bodies else ''))
     print(f'windows   {seen["windows_closed"]} closed as opened, {seen["windows_open"]} open')
     for store, n in seen['neff'].items():
         print(f'neff      {store} {n}, cut {standard.sidak(n):.6f}' if n else f'neff      {store} 0')
@@ -37,16 +37,22 @@ def verify(path: Path, bodies: Path | None) -> int:
 
 def demo() -> int:
     rng = random.Random(7)
-    excess = [rng.gauss(0.002, 0.01) for _ in range(730)]
+    btc = [rng.gauss(0.0, 0.03) for _ in range(730)]
+    spx = [rng.gauss(0.0003, 0.01) for _ in range(730)]
+    book = [0.002 + 0.5 * b + 0.2 * x + rng.gauss(0, 0.01) for b, x in zip(btc, spx)]
     proc = record.sha256(b'a demo procedure')
-    levels = {str(fee): {'return_pct': 55.0, 'drawdown_pct': -18.0, 'hold': {'return_pct': 40.0, 'drawdown_pct': -52.0}}
+    mix = standard.mix(btc, spx)
+    levels = {str(fee): {'return_pct': mix['return_pct'] + 30.0, 'drawdown_pct': mix['drawdown_pct'],
+                         'cash_return_pct': 8.2, 'hold': {'return_pct': 40.0, 'drawdown_pct': -52.0}}
               for fee in (standard.FEE_BPS, standard.STRESS_FEE_BPS)}
     with tempfile.TemporaryDirectory() as tmp:
         path, bodies = Path(tmp) / 'record.jsonl', Path(tmp) / 'verdicts'
         bodies.mkdir()
-        p, n = standard.psr_p(excess), 3
-        doc = {'levels': levels, 'r1': standard.r1(levels), 's2': {'psr_p': p}}
-        whole = json.dumps({**doc, 'daily_excess': dict(enumerate(excess))}, sort_keys=True).encode()
+        p, n = standard.alpha_p(book, [btc, spx]), 3
+        doc = {'standard_version': 2, 'levels': levels, 'r1': standard.r1(levels, mix), 's2': {'psr_p': p},
+               'benchmarks': {'mix': mix}}
+        whole = json.dumps({**doc, 'daily_book': dict(enumerate(book)), 'daily_btc': dict(enumerate(btc)),
+                            'daily_spx': dict(enumerate(spx))}, sort_keys=True).encode()
         (bodies / f'{record.sha256(whole)}.json').write_bytes(whole)
         start, end = windows.opening(int(datetime.fromisoformat(WHEN).timestamp() * 1000), 4 * 3_600_000)
         lines = [('genesis', {'prior_groups': {STORE: 2}}),

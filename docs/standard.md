@@ -39,18 +39,24 @@ again at 8.5 bps.
 
 ## The benchmark
 
-Holding is an equal-weight basket of the markets eligible at the first test bar, bought there
-with one entry fee, never rebalanced, and charged funding. A market that stops trading leaves its
-share in cash.
+The benchmark is what a person could hold instead: an equal mix of Bitcoin, the S&P 500 and cash
+at 4% a year, rebalanced every day, bought at the first test bar with no costs.
+Bitcoin is its close at each UTC midnight in the same store; the S&P 500 is its close each trading
+day, counted from the UTC midnight after it, and holding over weekends and holidays. Bitcoin, the
+S&P 500 and cash alone are reported beside it, and so is holding an equal-weight basket of the
+store's markets, which verdicts before 2026-11-21 were judged against.
 
 ## The verdict
 
-- **R1, beat holding.** The curve makes more than holding and has a shallower worst fall, at
-  both costs. Level with holding isn't beating it, and making more by falling further isn't
-  either.
-- **S2, more than luck.** The probabilistic Sharpe test (Bailey and Lopez de Prado), adjusted for
-  skew and fat tails, of the strategy's daily log return over holding (UTC midnight to midnight,
-  at the base cost) gives a p-value. It must fall below the Sidak cut `1 - (1 - 0.05)^(1/Neff)`,
+- **R1, beat what you could hold.** At both costs the curve makes more than the mix and more than
+  cash, and its worst fall is no deeper than 1.5 times the mix's. Level with the mix
+  isn't beating it.
+- **S2, more than luck.** The strategy's daily log return (UTC midnight to midnight, at the base
+  cost) less cash's is regressed on Bitcoin's and the S&P 500's over the same days less cash's.
+  The intercept is its alpha: what it made beyond cash and beyond what their own moves explain. Its
+  one-sided p-value uses the larger of the Newey-West error (Bartlett weights,
+  `floor(4 * (n/100)^(2/9))` lags) and the ordinary one, and must fall below the Sidak cut
+  `1 - (1 - 0.05)^(1/Neff)`,
   where Neff counts every strategy tried on that store: the ones tried before the record opened,
   and every one counted since, whether or not it reached a verdict. The cut holds the chance that
   luck alone passes S2 for any strategy on that store to 5%, and it tightens with every
@@ -58,6 +64,10 @@ share in cash.
   Hyperliquid's crypto store and its store including builder-deployed markets overlap, so their
   prior counts and every evaluation on either store share one Neff. Moving a strategy from one
   to the other cannot give it a looser luck-test bar. Other stores retain separate counts.
+  Without Bitcoin and the S&P 500 on every tested day there is no mix and no alpha, so the verdict
+  fails both. Verdicts judged before 2026-11-21 held R1 against holding the store's markets and
+  tested the probabilistic Sharpe of the daily log return over holding instead (`psr_p`), and the
+  record keeps them as they were.
 - **Verdict pass** exactly when R1 and S2 both pass. The listing tiers below distinguish this
   result from an Early listing.
 
