@@ -112,6 +112,6 @@ A window checks that real trading matches the test, and it never lists a strateg
 one for good when:
 
 - a hosted run of the same window strays from the replay by more than 2 points of
-  return, or
+  return after its funding is priced on the replay venue, or
 - the window falls deeper than the strategy fell over its whole walk-forward at
   8.5 bps.

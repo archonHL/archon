@@ -27,7 +27,7 @@ def opening(now_ms: int, bar_ms: int) -> tuple[int, int]:
 def withdraws(close: Mapping, verdict: Mapping | None) -> bool:
     """Whether a closed window withdraws its strategy, from the close and the verdict it names."""
     replay = close['paper']
-    hosted = close.get('testnet_return_pct')
+    hosted = close.get('parity_return_pct', close.get('testnet_return_pct'))
     strayed = hosted is not None and abs(hosted - replay['return_pct']) > PARITY_PTS
     deepest = verdict['levels'][str(STRESS_FEE_BPS)]['drawdown_pct'] if verdict else None
     return strayed or (deepest is not None and replay['drawdown_pct'] < deepest)

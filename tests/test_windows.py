@@ -23,3 +23,11 @@ def test_a_window_withdraws_on_a_parity_miss_or_a_deeper_fall():
     assert windows.withdraws(close(4.0, -30.5), VERDICT)
     assert not windows.withdraws(close(-9.0, -29.0), VERDICT)  # a loss alone withdraws nothing
     assert not windows.withdraws(close(4.0, -60.0), None)  # no verdict, no fall to compare with
+
+
+def test_funding_adjusted_parity_takes_precedence_over_raw_and_old_records_keep_their_rule():
+    raw = close(1, -5, hosted=-5)
+    assert windows.withdraws(raw, VERDICT)
+    assert not windows.withdraws({**raw, 'parity_return_pct': 1.1}, VERDICT)
+    assert not windows.withdraws({**raw, 'parity_return_pct': None}, VERDICT)
+    assert windows.withdraws({**raw, 'parity_return_pct': 4}, VERDICT)
