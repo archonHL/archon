@@ -106,7 +106,9 @@ Nothing keeps the catalogue full. When no strategy passes, nothing is listed.
 A 50-day forward window trades one setting of a strategy on live Hyperliquid
 prices from the next close after it's written. It's never shortened, re-dated or scored early. Once
 it ends, it's scored once, by replaying the strategy on the window's closed prices with the same
-book and costs as the test.
+book and costs as the test. If a required signal or cohort capture still falls short
+14 days after the last close, the trial can end without a score. The record names
+each stalled source and its last observation. The strategy can enter another trial.
 
 A window checks that real trading matches the test, and it never lists a strategy. It withdraws
 one for good when:

@@ -272,3 +272,12 @@ def test_a_window_s_closing_rows_refuse_a_missing_procedure(tmp_path, capsys, ki
 def test_a_window_is_scored_against_its_procedure_s_latest_verdict(tmp_path):
     with pytest.raises(record.RecordError, match='latest'):
         record.check(record.rows(write(tmp_path, closed(tmp_path, verdict_seq=None)).read_bytes()))
+
+
+def test_an_unscored_row_cannot_certify_a_source_without_the_registered_definition(tmp_path):
+    lines = base(tmp_path)
+    end = lines[-1][1]['end_ms']
+    deadline = datetime.fromtimestamp(end / 1000, timezone.utc) + timedelta(days=windows.INPUT_GRACE_DAYS)
+    lines.append(('window-unscored', {'window': 5, 'procedure_hash': PROC, 'stalled_inputs': {'source': end - 3 * windows.DAY_MS}}, deadline))
+    with pytest.raises(record.RecordError, match='cannot identify'):
+        record.check(record.rows(write(tmp_path, lines).read_bytes()))

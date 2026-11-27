@@ -47,6 +47,7 @@ A count looks like this:
 | `window-open` | Before the window's first bar | The strategy, the setting it trades, and the window's first and last bar |
 | `demotion` | When a window withdraws a strategy | The window and why |
 | `window-close` | Once the window has ended | The replay, the hosted run's return, and the verdict it was compared with |
+| `window-unscored` | Once a required data source is still short 14 days after the end | The window, strategy and last observed timestamp of each stalled source |
 | `flagship` | When a strategy becomes the one every hosted account trades | Its hash, the day it took over, why, and the strategy it replaced. The latest is current. It never changes a verdict, a listing or a window |
 
 ## What `verify` checks
@@ -65,3 +66,5 @@ A count looks like this:
 - Each window opened before its first bar, runs 50 days, closed only after it
   ended, was compared with its strategy's latest verdict, and withdrew its strategy exactly when
   the standard says it must. Its withdrawal and close rows must name the procedure in its opening.
+- A window that ends without a score has waited 14 days past its end. Its row
+  names the sources that stopped and their last observations. It contains no performance figures or withdrawal.

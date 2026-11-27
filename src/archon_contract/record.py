@@ -12,7 +12,7 @@ its removal. The kinds:
   so a run that crashes still counts. Every count raises the store's Neff by one.
 - ``verdict``: the evaluator's verdict, with R1, the S2 p-value and the Neff and cut it was judged
   at, and the sha256 of the whole verdict, whose daily series is kept beside the record.
-- ``window-open``, ``window-close``, ``demotion``: forward windows (``archon_contract.windows``).
+- ``window-open``, ``window-close``, ``window-unscored``, ``demotion``: forward windows (``archon_contract.windows``).
 
 ``rows`` checks the chain; ``check`` then holds every verdict and window to the standard.
 """
@@ -27,7 +27,7 @@ from typing import Mapping, Sequence
 
 from archon_contract import standard, windows
 
-KINDS = ('genesis', 'register', 'spend', 'verdict', 'window-open', 'window-close', 'demotion', 'flagship')
+KINDS = ('genesis', 'register', 'spend', 'verdict', 'window-open', 'window-close', 'window-unscored', 'demotion', 'flagship')
 HYPERLIQUID = 'hyperliquid'
 HYPERLIQUID_ALL = 'hyperliquid-all'
 SHARED_STORES = (HYPERLIQUID, HYPERLIQUID_ALL)
@@ -145,15 +145,15 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
     after it ends, and withdraws its strategy exactly when ``windows.withdraws`` says so. Returns
     the counts it checked and each store's Neff now.
     """
-    registered, counted, tried, latest, opened, withdrawn = set(), set(), {}, {}, {}, set()
+    registered, counted, tried, latest, opened, withdrawn = {}, set(), {}, {}, {}, set()
     prior = found[0]['prior_groups'] if found else {}
-    closed = verdicts = 0
+    closed = unscored = verdicts = 0
     for r in found[1:]:
         kind, at = r['kind'], f'record {r["seq"]}'
         if kind == 'register':
             if r['procedure_hash'] in registered:
                 raise RecordError(f'{at}: the procedure is already registered')
-            registered.add(r['procedure_hash'])
+            registered[r['procedure_hash']] = r.get('procedure')
         elif kind == 'spend':
             key = (r['store'], r['procedure_hash'])
             if r['procedure_hash'] not in registered or key in counted:
@@ -183,6 +183,34 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
             if r['procedure_hash'] != opened[r['window']]['procedure_hash']:
                 raise RecordError(f'{at}: withdraws a different procedure from its window')
             withdrawn.add(r['window'])
+        elif kind == 'window-unscored':
+            w = opened.pop(r['window'], None) if type(r.get('window')) is int else None
+            if w is None or r.get('procedure_hash') != w['procedure_hash'] or r['window'] in withdrawn:
+                raise RecordError(f'{at}: an unscored outcome needs its own open window without a withdrawal')
+            if _ms(r['written_utc']) < w['end_ms'] + windows.INPUT_GRACE_DAYS * windows.DAY_MS:
+                raise RecordError(f'{at}: the grace period for missing inputs has not ended')
+            missing = r.get('stalled_inputs')
+            allowed = {'seq', 'kind', 'prev_sha256', 'written_utc', 'procedure_hash', 'window', 'stalled_inputs'}
+            if set(r) != allowed or not isinstance(missing, dict) or not missing:
+                raise RecordError(f'{at}: an unscored outcome records only the stalled inputs')
+            procedure = registered[w['procedure_hash']]
+            try:
+                # Procedure.hash omits empty optional fields at its root, retaining each nested document as written.
+                doc = {k: v for k, v in procedure.items() if v or k not in ('markets', 'gates', *windows.EXTRAS)}
+                if sha256(json.dumps(doc, sort_keys=True, separators=(',', ':')).encode()) != w['procedure_hash']:
+                    raise ValueError('registered definition differs from its hash')
+                required = windows.sources(procedure, w['cell'])
+            except (KeyError, ValueError, TypeError, AttributeError) as exc:
+                raise RecordError(f'{at}: cannot identify the inputs of the registered cell: {exc}') from exc
+            if not set(missing) <= required:
+                raise RecordError(f'{at}: the registered cell did not use every stated stalled source')
+            for name, through in missing.items():
+                cutoff = w['end_ms'] if name == 'cohort' else w['end_ms'] // windows.DAY_MS * windows.DAY_MS
+                if (not isinstance(name, str) or not name or type(through) is not int or not 0 < through < cutoff
+                        or (name != 'cohort' and through % windows.DAY_MS)):
+                    raise RecordError(f'{at}: the named input must have an observed timestamp short of the trial')
+            closed += 1
+            unscored += 1
         elif kind == 'window-close':
             w = opened.pop(r['window'], None)
             if w is None or _ms(r['written_utc']) < w['end_ms']:
@@ -198,4 +226,5 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
                 raise RecordError(f'{at}: its strategy\'s withdrawal does not follow from the window')
             closed += 1
     return {'verdicts': verdicts, 'windows_open': len(opened), 'windows_closed': closed,
+            **({'windows_unscored': unscored} if unscored else {}),
             'neff': {s: _neff(s, prior, tried) for s in sorted({*prior, *tried})}}
