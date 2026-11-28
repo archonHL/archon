@@ -124,6 +124,40 @@ def _ms(utc: str) -> int:
     return int(datetime.fromisoformat(utc.replace('Z', '+00:00')).timestamp() * 1000)
 
 
+def _procedure_hash(procedure: Mapping) -> str:
+    defaults = {'markets': [], 'gates': [], 'liquid': {}, 'lag': 0, 'shorts': {}, 'sleeves': [],
+                'classes': [], 'store': '', 'tranches': 0}
+
+    def empty(key, value):
+        return (type(value) is type(defaults[key]) and value == defaults[key]
+                or key == 'lag' and type(value) is float and value == 0)
+
+    def rendered(doc, *, nested=False):
+        if not isinstance(doc, Mapping):
+            raise ValueError('a procedure definition must be an object')
+        optional = windows.EXTRAS if nested else ('markets', 'gates', *windows.EXTRAS)
+        out = {k: v for k, v in doc.items() if k not in optional or not empty(k, v)}
+        if nested:
+            # Procedure.to_json emits these lists in each sleeve, even when the input omitted them.
+            out.setdefault('markets', [])
+            out.setdefault('gates', [])
+        if 'sleeves' in out:
+            if not isinstance(out['sleeves'], list):
+                raise ValueError('sleeves must be a list')
+            out['sleeves'] = [{**s, 'procedure': rendered(s['procedure'], nested=True)} for s in out['sleeves']]
+        return out
+    return sha256(json.dumps(rendered(procedure), sort_keys=True, separators=(',', ':')).encode())
+
+
+def _check_definition(procedure, digest: str, at: str) -> None:
+    try:
+        if _procedure_hash(procedure) == digest:
+            return
+    except (KeyError, ValueError, TypeError, AttributeError, RecursionError):
+        pass
+    raise RecordError(f'{at}: the supplied procedure definition does not match its hash')
+
+
 def _verdict(r: Mapping, n: int, bodies: Path | None) -> None:
     s2, at = r['s2'], f'record {r["seq"]}'
     verdict = r['verdict']
@@ -132,6 +166,8 @@ def _verdict(r: Mapping, n: int, bodies: Path | None) -> None:
     for name in ('procedure_hash', 'r1'):
         if name in verdict and verdict[name] != r[name]:
             raise RecordError(f'{at}: the verdict {name} differs from its record')
+    if 'procedure' in verdict:
+        _check_definition(verdict['procedure'], r['procedure_hash'], at)
     if isinstance(verdict.get('store'), Mapping) and 'venue' in verdict['store'] and verdict['store']['venue'] != r['store']:
         raise RecordError(f'{at}: the verdict venue differs from its recorded store')
     if s2['neff'] != n or not math.isclose(s2['cut'], standard.sidak(n), rel_tol=1e-12):
@@ -149,6 +185,8 @@ def _verdict(r: Mapping, n: int, bodies: Path | None) -> None:
     doc = json.loads(whole)
     if sha256(whole) != r['verdict_sha256'] or {k: v for k, v in doc.items() if k not in SERIES} != r['verdict']:
         raise RecordError(f'{at}: its whole verdict is not the one it recorded')
+    if 'procedure' in doc:
+        _check_definition(doc['procedure'], r['procedure_hash'], at)
     if not math.isclose(s2_p(doc), s2['psr_p'], rel_tol=1e-9, abs_tol=1e-12):
         raise RecordError(f'{at}: its daily series do not give the S2 p-value it recorded')
     if doc.get('standard_version', 1) >= 2 and doc['benchmarks'] is not None:
@@ -208,6 +246,8 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
         if kind == 'register':
             if r['procedure_hash'] in registered:
                 raise RecordError(f'{at}: the procedure is already registered')
+            if 'procedure' in r:
+                _check_definition(r['procedure'], r['procedure_hash'], at)
             registered[r['procedure_hash']] = r.get('procedure')
         elif kind == 'flagship':
             target = r.get('procedure_hash')
@@ -263,9 +303,7 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
                 raise RecordError(f'{at}: an unscored outcome records only the stalled inputs')
             procedure = registered[w['procedure_hash']]
             try:
-                # Procedure.hash omits empty optional fields at its root, retaining each nested document as written.
-                doc = {k: v for k, v in procedure.items() if v or k not in ('markets', 'gates', *windows.EXTRAS)}
-                if sha256(json.dumps(doc, sort_keys=True, separators=(',', ':')).encode()) != w['procedure_hash']:
+                if _procedure_hash(procedure) != w['procedure_hash']:
                     raise ValueError('registered definition differs from its hash')
                 required = windows.sources(procedure, w['cell'])
             except (KeyError, ValueError, TypeError, AttributeError) as exc:

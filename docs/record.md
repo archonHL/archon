@@ -57,6 +57,13 @@ A count looks like this:
 - The genesis supplies `prior_groups` as an object of nonnegative integer counts. An empty object
   or a zero count is valid; booleans, fractional values and negative counts are refused.
 - A strategy is counted only once registered, and judged only once counted on that store.
+- Each procedure definition supplied in a registration or verdict hashes to the strategy it
+  names, including the definition in a supplied whole verdict. Registrations and verdicts may
+  omit the definition, except that checking an unscored window needs its registered definition.
+  Hashing follows the writer's encoding of correctly typed empty optional fields, including
+  omitted empty market and gate lists in nested sleeves. Other nested values,
+  unknown fields and numeric types retain their identity. This checks the supplied definition;
+  replaying its trades also requires the market data.
 - A flagship transition names a previously registered strategy, different from the current one.
   Its `replaces` names the current flagship; the first has no predecessor (`null` or absent).
   A strategy can return after another has replaced it. These history checks do not judge the choice.
@@ -65,7 +72,7 @@ A count looks like this:
   `hyperliquid-all` and `hyperliquid-spot` stores share the sum of their genesis counts and every
   evaluation on any of them. Other stores keep separate counts; counting the same strategy on
   two Hyperliquid stores adds two evaluations, even if only one reaches a verdict.
-- The verdict's p-value agrees with its S2 claim. Its procedure, venue and R1 result, when stated
+- The verdict's p-value agrees with its S2 claim. Its procedure hash, venue and R1 result, when stated
   in the verdict, agree with the record line that contains it.
 - With the whole verdicts in a `verdicts` folder beside the record, each matches its sha256 and
   its line, and its S2 p-value is recomputed from its daily figures, as the standard it was judged

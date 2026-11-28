@@ -1,3 +1,4 @@
+import copy
 import hashlib
 import json
 import random
@@ -15,6 +16,16 @@ BAR = 4 * 3_600_000
 SALT = b'\x00example salt\n'
 CANONICAL = b'{"empty":[],"items":[1,1.0,{"a":"\\u00e9"}],"label":"example"}'
 COMMITMENT = hashlib.sha256(SALT + CANONICAL).hexdigest()
+
+# Abstract documents exercise content identity.
+DEFINITION = {'label': 'example', 'value': 2, 'markets': [], 'gates': [],
+              'detail': {'markets': [], 'gates': [], 'lag': 0}}
+DEFINITION_HASH = record.sha256(b'{"detail":{"gates":[],"lag":0,"markets":[]},"label":"example","value":2}')
+SLEEVED = {'label': 'collection', 'value': 2, 'markets': [], 'gates': [],
+           'sleeves': [{'name': 'first', 'procedure': DEFINITION}]}
+SLEEVED_HASH = record.sha256(
+    b'{"label":"collection","sleeves":[{"name":"first","procedure":'
+    b'{"detail":{"gates":[],"lag":0,"markets":[]},"gates":[],"label":"example","markets":[],"value":2}}],"value":2}')
 
 
 @pytest.mark.parametrize('body', [
@@ -167,6 +178,147 @@ def test_a_whole_record_checks(path, tmp_path):
     assert found[1]['prev_sha256'] == record.sha256(path.read_bytes().split(b'\n')[0])
     seen = record.check(found, tmp_path / 'verdicts')
     assert seen == {'verdicts': 1, 'windows_open': 0, 'windows_closed': 1, 'neff': {STORE: 3}}
+
+
+def definition_lines(tmp_path, definition=DEFINITION, digest=DEFINITION_HASH):
+    line = verdict_lines(tmp_path, 1)
+    line['procedure_hash'] = digest
+    whole = json.loads((tmp_path / 'verdicts' / f'{line["verdict_sha256"]}.json').read_bytes())
+    whole.update(procedure=copy.deepcopy(definition), procedure_hash=digest)
+    line['verdict'] = {k: v for k, v in whole.items() if k not in record.SERIES}
+    return [('genesis', {'prior_groups': {}}, OPENED),
+            ('register', {'procedure_hash': digest, 'procedure': copy.deepcopy(definition)}, OPENED),
+            ('spend', {'store': STORE, 'procedure_hash': digest}, OPENED),
+            ('verdict', line, OPENED)], whole
+
+
+def write_definition_record(tmp_path, lines, whole, *, body_definition=None):
+    whole = {**whole, **lines[3][1]['verdict']}
+    if body_definition is not None:
+        whole['procedure'] = body_definition
+    raw = json.dumps(whole, sort_keys=True).encode()
+    digest = record.sha256(raw)
+    (tmp_path / 'verdicts' / f'{digest}.json').write_bytes(raw)
+    lines[3][1]['verdict_sha256'] = digest
+    return write(tmp_path, lines)
+
+
+@pytest.mark.parametrize('where', ['register', 'verdict'])
+@pytest.mark.parametrize('with_bodies', [False, True])
+def test_a_supplied_definition_cannot_describe_a_different_strategy(tmp_path, capsys, where, with_bodies):
+    lines, whole = definition_lines(tmp_path)
+    doc = lines[1][1] if where == 'register' else lines[3][1]['verdict']
+    doc['procedure']['label'] = 'different example'
+    path = write_definition_record(tmp_path, lines, whole)
+    found = record.rows(path.read_bytes())
+    assert len(found) == 4
+    with pytest.raises(record.RecordError, match='procedure definition'):
+        record.check(found, tmp_path / 'verdicts' if with_bodies else None)
+    if with_bodies:
+        assert main(['verify', str(path)]) == 1
+        said = capsys.readouterr()
+        assert said.out == '' and 'procedure definition' in said.err and 'Traceback' not in said.err
+
+
+@pytest.mark.parametrize('where', ['register', 'verdict'])
+@pytest.mark.parametrize('definition', [None, False, [], 'another strategy'])
+def test_a_present_definition_must_be_an_object(tmp_path, where, definition):
+    lines, whole = definition_lines(tmp_path)
+    doc = lines[1][1] if where == 'register' else lines[3][1]['verdict']
+    doc['procedure'] = definition
+    path = write_definition_record(tmp_path, lines, whole)
+    with pytest.raises(record.RecordError, match='procedure definition'):
+        record.check(record.rows(path.read_bytes()), tmp_path / 'verdicts')
+
+
+@pytest.mark.parametrize('where', ['register', 'verdict'])
+@pytest.mark.parametrize('change', ['nested strategy', 'unknown empty field', 'numeric type', 'nested literal'])
+def test_definition_identity_keeps_nested_values_and_unknown_fields(tmp_path, where, change):
+    lines, whole = definition_lines(tmp_path, SLEEVED, SLEEVED_HASH)
+    doc = (lines[1][1] if where == 'register' else lines[3][1]['verdict'])['procedure']
+    if change == 'nested strategy':
+        doc['sleeves'][0]['procedure']['label'] = 'different example'
+    elif change == 'unknown empty field':
+        doc['future_field'] = []
+    elif change == 'numeric type':
+        doc['value'] = 2.0
+    else:
+        doc['sleeves'][0]['procedure']['detail']['lag'] = 0.0
+    path = write_definition_record(tmp_path, lines, whole)
+    with pytest.raises(record.RecordError, match='procedure definition'):
+        record.check(record.rows(path.read_bytes()), tmp_path / 'verdicts')
+
+
+@pytest.mark.parametrize('included', ['neither', 'register', 'verdict', 'both'])
+def test_omitted_definitions_remain_valid_and_supplied_definitions_are_checked(tmp_path, included):
+    lines, whole = definition_lines(tmp_path)
+    if included not in ('register', 'both'):
+        lines[1][1].pop('procedure')
+    if included not in ('verdict', 'both'):
+        lines[3][1]['verdict'].pop('procedure')
+        whole.pop('procedure')
+    path = write_definition_record(tmp_path, lines, whole)
+    assert record.check(record.rows(path.read_bytes()), tmp_path / 'verdicts')['verdicts'] == 1
+
+
+@pytest.mark.parametrize('style', ['canonical', 'omitted', 'expanded'])
+def test_equivalent_nested_producer_definitions_keep_the_same_identity(tmp_path, style):
+    lines, whole = definition_lines(tmp_path, SLEEVED, SLEEVED_HASH)
+    for procedure in (lines[1][1]['procedure'], lines[3][1]['verdict']['procedure']):
+        for doc in (procedure, procedure['sleeves'][0]['procedure']):
+            if style == 'omitted':
+                doc.pop('markets')
+                doc.pop('gates')
+            elif style == 'expanded':
+                for key, value in {'liquid': {}, 'lag': 0, 'shorts': {}, 'sleeves': [],
+                                   'classes': [], 'store': '', 'tranches': 0}.items():
+                    doc.setdefault(key, value)
+    path = write_definition_record(tmp_path, lines, whole)
+    found = record.rows(path.read_bytes())
+    before = copy.deepcopy(found)
+    assert record.check(found, tmp_path / 'verdicts')['verdicts'] == 1
+    assert found == before
+
+
+@pytest.mark.parametrize('where', ['register', 'verdict'])
+@pytest.mark.parametrize('field,value', [('markets', False), ('gates', None), ('liquid', []), ('lag', False),
+                                        ('shorts', []), ('sleeves', {}), ('classes', None), ('store', []),
+                                        ('tranches', 0.0)])
+def test_wrong_typed_empty_fields_cannot_disappear_from_a_supplied_definition(tmp_path, where, field, value):
+    lines, whole = definition_lines(tmp_path)
+    doc = (lines[1][1] if where == 'register' else lines[3][1]['verdict'])['procedure']
+    doc[field] = value
+    path = write_definition_record(tmp_path, lines, whole)
+    with pytest.raises(record.RecordError, match='procedure definition'):
+        record.check(record.rows(path.read_bytes()), tmp_path / 'verdicts')
+
+
+@pytest.mark.parametrize('lag', [0, 0.0, -0.0])
+def test_the_writers_numeric_zero_lag_keeps_its_identity(tmp_path, lag):
+    lines, whole = definition_lines(tmp_path, SLEEVED, SLEEVED_HASH)
+    for doc in (lines[1][1]['procedure'], lines[3][1]['verdict']['procedure']):
+        doc['lag'] = doc['sleeves'][0]['procedure']['lag'] = lag
+    path = write_definition_record(tmp_path, lines, whole)
+    assert record.check(record.rows(path.read_bytes()), tmp_path / 'verdicts')['verdicts'] == 1
+
+
+@pytest.mark.parametrize('field,original,changed', [('value', 2, 2.0), ('lag', 0, False), ('tranches', 0, False)])
+def test_whole_verdict_definition_has_its_own_identity_even_when_python_values_compare_equal(
+        tmp_path, capsys, field, original, changed):
+    lines, whole = definition_lines(tmp_path)
+    summary = lines[3][1]['verdict']['procedure']
+    summary[field] = original
+    different = copy.deepcopy(summary)
+    different[field] = changed
+    assert summary == different and json.dumps(summary) != json.dumps(different)
+    path = write_definition_record(tmp_path, lines, whole, body_definition=different)
+    found = record.rows(path.read_bytes())
+    assert record.check(found)['verdicts'] == 1  # The record's own supplied definition is still valid.
+    with pytest.raises(record.RecordError, match='procedure definition'):
+        record.check(found, tmp_path / 'verdicts')
+    assert main(['verify', str(path)]) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and 'procedure definition' in said.err and 'Traceback' not in said.err
 
 
 @pytest.mark.parametrize('change', ['append', 'invalid', 'replace', 'remove'])
