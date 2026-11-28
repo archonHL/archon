@@ -22,7 +22,10 @@ import hashlib
 import hmac
 import json
 import math
+import re
 from datetime import datetime
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -120,8 +123,44 @@ def append(path: Path, kind: str, body: Mapping, *, written_utc: str) -> dict:
     return json.loads(line)
 
 
-def _ms(utc: str) -> int:
-    return int(datetime.fromisoformat(utc.replace('Z', '+00:00')).timestamp() * 1000)
+def _ms(utc: str) -> Fraction:
+    """An offset-aware date as exact milliseconds, retaining fractional seconds in the clock and offset."""
+    if not isinstance(utc, str):
+        raise RecordError('a timestamp needs a date, time and explicit UTC or numeric offset')
+    text = utc[:-1] + '+00:00' if utc.endswith(('Z', 'z')) else utc
+    try:
+        if datetime.fromisoformat(text).utcoffset() is None:
+            raise ValueError('missing offset')
+        # Use the ordinary parser for syntax and whole seconds, without its fractional rounding.
+        date = re.match(r'(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8}|[0-9]{4}-?W[0-9]{2}(?:-?[1-7])?)', text)
+        if date is None:
+            raise ValueError('invalid date')
+        time_at = date.end() + 1  # A dot can separate the date and time; it is not a fraction.
+        if re.search(r'[.,](?![0-9])', text[time_at:]):
+            raise ValueError('empty fraction')
+        offset = re.search(r'[+-][0-9:.,]+$', text)
+        if offset:
+            digits = re.split(r'[.,]', offset[0][1:])[0].replace(':', '')
+            if int(digits[:2]) >= 24 or any(int(digits[i:i + 2]) >= 60 for i in range(2, len(digits), 2)):
+                raise ValueError('invalid offset')
+        whole = datetime.fromisoformat(text[:time_at] + re.sub(r'[.,][0-9]+', '', text[time_at:]))
+        delta = whole.replace(tzinfo=None) - datetime(1970, 1, 1) - whole.utcoffset()
+        result = Fraction((delta.days * 86_400 + delta.seconds) * 1000) + Fraction(delta.microseconds, 1000)
+        for fraction in re.finditer(r'[.,]([0-9]+)', text[time_at:]):
+            sign = -1 if offset and time_at + fraction.start() > offset.start() and text[offset.start()] == '+' else 1
+            result += sign * Fraction(Decimal('0.' + fraction[1])) * 1000
+        return result
+    except (ValueError, OverflowError) as exc:
+        raise RecordError('the timestamp has an invalid date, time or offset') from exc
+
+
+def _check_time(utc, moment: int, at: str, field: str) -> None:
+    try:
+        if _ms(utc) == moment:
+            return
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        pass
+    raise RecordError(f'{at}: the {field} does not match its recorded window boundary')
 
 
 def _procedure_hash(procedure: Mapping) -> str:
@@ -276,12 +315,29 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
                 raise RecordError(f'{at}: a window on a procedure not registered')
             if any(w['procedure_hash'] == r['procedure_hash'] for w in opened.values()):
                 raise RecordError(f'{at}: the procedure already has an open window')
+            if any(type(r.get(edge)) is not int for edge in ('start_ms', 'end_ms')):
+                raise RecordError(f'{at}: window boundaries must be integer milliseconds')
             if r['procedure_hash'] in closed_at and r['start_ms'] <= closed_at[r['procedure_hash']]:
                 raise RecordError(f'{at}: a window must start after its previous close was recorded')
             if r['end_ms'] - r['start_ms'] != windows.FORWARD_DAYS * windows.DAY_MS:
                 raise RecordError(f'{at}: a window not {windows.FORWARD_DAYS} days long')
             if _ms(r['written_utc']) >= r['start_ms']:
                 raise RecordError(f'{at}: a window written after its first bar')
+            procedure = registered[r['procedure_hash']]
+            if procedure is not None:
+                try:
+                    windows.check_cell(procedure, r['cell'])
+                except (KeyError, ValueError, TypeError, AttributeError, RecursionError) as exc:
+                    raise RecordError(f'{at}: cannot identify the registered window cell: {exc}') from exc
+                try:
+                    bar = windows.width_ms(procedure['interval'])
+                except (KeyError, TypeError) as exc:
+                    raise RecordError(f'{at}: the window has no supported registered interval') from exc
+                if (r['start_ms'], r['end_ms']) != windows.opening(_ms(r['written_utc']), bar):
+                    raise RecordError(f'{at}: the window must start at its registered interval\'s next close')
+            for edge in ('start', 'end'):
+                if edge + '_utc' in r:
+                    _check_time(r[edge + '_utc'], r[edge + '_ms'], at, 'window ' + edge + '_utc')
             opened[r['seq']] = r
         elif kind == 'demotion':
             if r['window'] not in opened:
@@ -328,6 +384,9 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
                 raise RecordError(f'{at}: closes a different procedure from its window')
             if r['verdict_seq'] != latest.get((w['venue'], w['procedure_hash'])):
                 raise RecordError(f'{at}: scored against a verdict other than its procedure\'s latest')
+            for field, edge in (('first_close_utc', 'start_ms'), ('last_close_utc', 'end_ms')):
+                if field in r['paper']:
+                    _check_time(r['paper'][field], w[edge], at, 'replay ' + field)
             verdict = found[r['verdict_seq'] - 1]['verdict'] if r['verdict_seq'] else None
             if windows.withdraws(r, verdict) != (r['window'] in withdrawn):
                 raise RecordError(f'{at}: its strategy\'s withdrawal does not follow from the window')

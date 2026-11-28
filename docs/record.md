@@ -83,6 +83,17 @@ A count looks like this:
   the standard says it must. A strategy has only one open window at a time, across all stores,
   and a later window starts after its previous scored or unscored outcome was recorded.
   Its withdrawal and close rows must name the procedure in its opening.
+  When the registration supplies its definition, the opening selects a setting from its grid,
+  including exactly one registered setting for each nested sleeve, and starts at its interval's
+  next close. Registrations containing only a hash cannot supply those two checks.
+  This checks membership by value: integer and real numbers can match, but booleans are distinct.
+  The private evaluator's parameter types are a separate check; matching a registered value
+  does not certify that the evaluator can read that setting.
+  Any supplied opening dates and replay first or last dates must name the same instants as the
+  opening's integer millisecond boundaries. Dates carry an explicit UTC or numeric offset;
+  fractional seconds in the clock and offset are compared without rounding. Equivalent time zones
+  and precision are accepted; a changed instant is refused. These checks bind the supplied setting and period;
+  they do not replay the trades or assume that every intermediate bar was observed.
 - A window that ends without a score has waited 14 days past its end. Its row
   names the sources that stopped and their last observations. It contains no performance figures or withdrawal.
 

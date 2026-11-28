@@ -21,11 +21,38 @@ RANKED_SERIES = {'long_share': 'bybit_long_share'}
 EXTRAS = ('liquid', 'lag', 'shorts', 'sleeves', 'classes', 'store', 'tranches')
 
 
+def width_ms(interval: str) -> int:
+    """The bar widths supported by a registered procedure."""
+    return {'1h': DAY_MS // 24, '2h': DAY_MS // 12, '4h': DAY_MS // 6, '1d': DAY_MS}[interval]
+
+
+def check_cell(procedure: Mapping, cell: Mapping) -> None:
+    """Match registered values and nested sleeves, without validating each private parameter's type."""
+    def same(a, b):
+        if isinstance(a, Mapping) and isinstance(b, Mapping):
+            return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+        if isinstance(a, list) and isinstance(b, list):
+            return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+        return a == b and (type(a) is type(b) or type(a) in (int, float) and type(b) in (int, float))
+
+    if not isinstance(cell, Mapping):
+        raise ValueError('the opening cell must be an object')
+    sleeves = procedure.get('sleeves', ())
+    own = {k: v for k, v in cell.items() if k != 'sleeves'} if sleeves else cell
+    if not any(same(own, candidate) for candidate in procedure['grid']):
+        raise ValueError('the opening cell does not belong to the registered procedure')
+    if sleeves:
+        chosen = cell.get('sleeves')
+        if not isinstance(chosen, Mapping) or set(chosen) != {s['name'] for s in sleeves}:
+            raise ValueError('a trial needs the registered cell of every sleeve')
+        for sleeve in sleeves:
+            check_cell(sleeve['procedure'], chosen[sleeve['name']])
+
+
 def sources(procedure: Mapping, cell: Mapping) -> set[str]:
     """The feed gates, chosen family cell and cohort used by this trial, including each pinned sleeve."""
+    check_cell(procedure, cell)
     own = {k: v for k, v in cell.items() if k != 'sleeves'}
-    if own not in procedure['grid']:
-        raise ValueError('the opening cell does not belong to the registered procedure')
     names = {gate['series'] for gate in procedure.get('gates', ()) if gate['kind'] in ('signal', 'market')}
     if procedure['family'] == 'positioning':
         names.add(own['series'])
@@ -37,8 +64,6 @@ def sources(procedure: Mapping, cell: Mapping) -> set[str]:
         names.add('cohort')
     sleeves = procedure.get('sleeves', ())
     chosen = cell.get('sleeves', {})
-    if set(chosen) != {s['name'] for s in sleeves}:
-        raise ValueError('a trial needs the registered cell of every sleeve')
     for sleeve in sleeves:
         names.update(sources(sleeve['procedure'], chosen[sleeve['name']]))
     return names

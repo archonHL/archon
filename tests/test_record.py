@@ -707,6 +707,111 @@ def test_a_window_is_never_read_early(tmp_path):
         record.check(record.rows(write(tmp_path, lines).read_bytes()))
 
 
+@pytest.mark.parametrize('field', ['start_utc', 'end_utc', 'first_close_utc', 'last_close_utc'])
+@pytest.mark.parametrize('change', ['different instant', 'fractional millisecond', 'submicrosecond',
+                                   'fractional offset', 'empty fraction', 'empty comma fraction',
+                                   'invalid offset minute', 'invalid offset second', 'naive', 'invalid'])
+def test_supplied_window_dates_must_match_the_exact_recorded_instants(tmp_path, capsys, field, change):
+    lines = closed(tmp_path)
+    opening, closing = lines[4][1], lines[-1][1]
+    stamp = opening['start_ms' if field in ('start_utc', 'first_close_utc') else 'end_ms']
+    when = datetime.fromtimestamp(stamp / 1000, timezone.utc)
+    if change == 'different instant':
+        value = (when + timedelta(hours=1)).isoformat()
+    elif change == 'fractional millisecond':
+        value = (when + timedelta(microseconds=1)).isoformat()
+    elif change == 'submicrosecond':
+        value = when.strftime('%Y-%m-%dT%H:%M:%S') + '.0000001Z'
+    elif change == 'fractional offset':
+        value = when.strftime('%Y-%m-%dT%H:%M:%S') + '+00:00:00.5'
+    elif change in ('empty fraction', 'empty comma fraction'):
+        value = when.strftime('%Y-%m-%dT%H:%M:%S') + ('.' if change == 'empty fraction' else ',') + '+00:00'
+    elif change in ('invalid offset minute', 'invalid offset second'):
+        delta = timedelta(hours=1) if change == 'invalid offset minute' else timedelta(minutes=1)
+        offset = '+00:60' if change == 'invalid offset minute' else '+00:00:60'
+        value = (when + delta).strftime('%Y-%m-%dT%H:%M:%S') + offset
+    elif change == 'naive':
+        value = when.replace(tzinfo=None).isoformat()
+    else:
+        value = None
+    (closing['paper'] if field.endswith('close_utc') else opening)[field] = value
+    path = write(tmp_path, lines)
+    with pytest.raises(record.RecordError, match='window|replay'):
+        record.check(record.rows(path.read_bytes()), tmp_path / 'verdicts')
+    assert main(['verify', str(path)]) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and 'Traceback' not in said.err
+
+
+@pytest.mark.parametrize('format_', ['ordinary offset', 'compact offset', 'hour offset', 'long zeroes',
+                                    'fractional offset', 'fine offset', 'basic date', 'week date', 'dot separator'])
+def test_supplied_window_dates_accept_equivalent_aware_formats(tmp_path, format_):
+    lines = closed(tmp_path)
+    opening, closing = lines[4][1], lines[-1][1]
+    supported = True
+    for edge, field in [('start', 'first_close_utc'), ('end', 'last_close_utc')]:
+        when = datetime.fromtimestamp(opening[edge + '_ms'] / 1000, timezone.utc)
+        if format_ == 'ordinary offset':
+            opening[edge + '_utc'] = when.astimezone(timezone(timedelta(hours=2))).isoformat()
+            closing['paper'][field] = when.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+        elif format_ in ('compact offset', 'hour offset'):
+            other = when.astimezone(timezone(timedelta(hours=-4)))
+            offset = other.strftime('%z') if format_ == 'compact offset' else '-04'
+            opening[edge + '_utc'] = closing['paper'][field] = other.strftime('%Y-%m-%dT%H:%M:%S') + offset
+        elif format_ in ('basic date', 'week date', 'dot separator'):
+            pattern = {'basic date': '%Y%m%dT%H%M%S+0000', 'week date': '%G-W%V-%uT%H:%M:%SZ',
+                       'dot separator': '%Y-%m-%d.%H:%M:%SZ'}[format_]
+            opening[edge + '_utc'] = closing['paper'][field] = when.strftime(pattern)
+        else:
+            suffix = {'long zeroes': '.000000000000Z', 'fractional offset': '.5+00:00:00.5',
+                      'fine offset': '.0000001+00:00:00.0000001'}[format_]
+            opening[edge + '_utc'] = closing['paper'][field] = when.strftime('%Y-%m-%dT%H:%M:%S') + suffix
+        try:
+            datetime.fromisoformat(opening[edge + '_utc'].replace('Z', '+00:00'))
+        except ValueError:
+            supported = False
+    found = record.rows(write(tmp_path, lines).read_bytes())
+    if supported:
+        assert record.check(found, tmp_path / 'verdicts')['windows_closed'] == 1
+    else:
+        with pytest.raises(record.RecordError):
+            record.check(found, tmp_path / 'verdicts')
+
+
+def test_timestamp_padding_is_independent_of_integer_and_decimal_runtime_limits(tmp_path):
+    import sys
+    from decimal import localcontext
+
+    lines = closed(tmp_path)
+    opening = lines[4][1]
+    when = datetime.fromtimestamp(opening['end_ms'] / 1000, timezone.utc)
+    lines[-1][1]['paper']['last_close_utc'] = when.strftime('%Y-%m-%dT%H:%M:%S') + '.' + '0' * 4301 + 'Z'
+    found = record.rows(write(tmp_path, lines).read_bytes())
+    set_limit = getattr(sys, 'set_int_max_str_digits', None)
+    limit = sys.get_int_max_str_digits() if set_limit else None
+    try:
+        if set_limit:
+            set_limit(640)
+        with localcontext() as context:
+            context.prec = 2
+            assert record.check(found, tmp_path / 'verdicts')['windows_closed'] == 1
+    finally:
+        if set_limit:
+            set_limit(limit)
+
+
+@pytest.mark.parametrize('value', [False, 0.25, 0.0002])
+def test_window_boundaries_must_be_integer_milliseconds(tmp_path, value):
+    lines = closed(tmp_path)
+    opening = lines[4][1]
+    for edge in ('start', 'end'):
+        stamp = opening[edge + '_ms']
+        opening[edge + '_utc'] = datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat()
+        opening[edge + '_ms'] = value if value is False else stamp + value
+    with pytest.raises(record.RecordError, match='integer milliseconds'):
+        record.check(record.rows(write(tmp_path, lines).read_bytes()))
+
+
 @pytest.mark.parametrize('drawdown, demoted, ok', [(-10.0, False, True), (-25.0, True, True),
                                                    (-25.0, False, False), (-10.0, True, False)])
 def test_a_window_withdraws_its_strategy_exactly_when_it_should(tmp_path, drawdown, demoted, ok):
