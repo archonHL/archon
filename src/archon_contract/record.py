@@ -384,6 +384,9 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
                 raise RecordError(f'{at}: closes a different procedure from its window')
             if r['verdict_seq'] != latest.get((w['venue'], w['procedure_hash'])):
                 raise RecordError(f'{at}: scored against a verdict other than its procedure\'s latest')
+            for field in ('bars', 'markets'):
+                if field in r['paper'] and (type(r['paper'][field]) is not int or r['paper'][field] < 1):
+                    raise RecordError(f'{at}: replay {field} must be a positive integer')
             for field, edge in (('first_close_utc', 'start_ms'), ('last_close_utc', 'end_ms')):
                 if field in r['paper']:
                     _check_time(r['paper'][field], w[edge], at, 'replay ' + field)

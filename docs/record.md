@@ -94,6 +94,8 @@ A count looks like this:
   fractional seconds in the clock and offset are compared without rounding. Equivalent time zones
   and precision are accepted; a changed instant is refused. These checks bind the supplied setting and period;
   they do not replay the trades or assume that every intermediate bar was observed.
+  If a scored close supplies replay bar or market counts, each must be a positive integer.
+  Older compact closes can omit either count; the counts do not establish complete market or bar coverage.
 - A window that ends without a score has waited 14 days past its end. Its row
   names the sources that stopped and their last observations. It contains no performance figures or withdrawal.
 

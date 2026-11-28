@@ -812,6 +812,31 @@ def test_window_boundaries_must_be_integer_milliseconds(tmp_path, value):
         record.check(record.rows(write(tmp_path, lines).read_bytes()))
 
 
+@pytest.mark.parametrize('field', ['bars', 'markets'])
+@pytest.mark.parametrize('value', [True, False, 0, -1, 1.0, '1', None, [], {}])
+def test_scored_window_replay_counts_must_be_positive_integers_when_supplied(tmp_path, capsys, field, value):
+    lines = closed(tmp_path)
+    lines[-1][1]['paper'][field] = value
+    path = write(tmp_path, lines)
+    with pytest.raises(record.RecordError, match=f'replay {field} must be a positive integer'):
+        record.check(record.rows(path.read_bytes()), tmp_path / 'verdicts')
+    assert main(['verify', str(path)]) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and f'replay {field}' in said.err and 'Traceback' not in said.err
+
+
+@pytest.mark.parametrize('counts', [{}, {'markets': 1}, {'bars': 1}, {'markets': 5, 'bars': 1},
+                                  {'markets': 5, 'bars': 300}])
+def test_compact_and_sparse_scored_windows_keep_independent_optional_counts(tmp_path, capsys, counts):
+    lines = closed(tmp_path)
+    lines[-1][1]['paper'].update(counts)
+    path = write(tmp_path, lines)
+    assert record.check(record.rows(path.read_bytes()), tmp_path / 'verdicts')['windows_closed'] == 1
+    assert main(['verify', str(path)]) == 0
+    said = capsys.readouterr()
+    assert '1 closed as opened' in said.out and said.err == ''
+
+
 @pytest.mark.parametrize('drawdown, demoted, ok', [(-10.0, False, True), (-25.0, True, True),
                                                    (-25.0, False, False), (-10.0, True, False)])
 def test_a_window_withdraws_its_strategy_exactly_when_it_should(tmp_path, drawdown, demoted, ok):
