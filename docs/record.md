@@ -28,7 +28,8 @@ Every line carries:
 Line 1 is the genesis, and no other line is. Editing, deleting, reordering or slipping in a line
 changes a hash that the next line names, so the chain breaks there. The newest line has no line
 after it, so a copy proves everything up to its head, and two copies with the same head hold the
-same record. `python -m archon_contract verify` prints the head.
+same record. `python -m archon_contract verify` prints the head. The head, line count and results
+describe the same bytes checked by that invocation. Lines appended afterward need another check.
 
 A count looks like this:
 

@@ -169,6 +169,73 @@ def test_a_whole_record_checks(path, tmp_path):
     assert seen == {'verdicts': 1, 'windows_open': 0, 'windows_closed': 1, 'neff': {STORE: 3}}
 
 
+@pytest.mark.parametrize('change', ['append', 'invalid', 'replace', 'remove'])
+def test_verify_reports_only_the_snapshot_it_checked(path, tmp_path, monkeypatch, capsys, change):
+    before = path.read_bytes()
+    check = record.check
+
+    def after_check(found, bodies):
+        seen = check(found, bodies)
+        if change == 'append':
+            record.append(path, 'register', {'procedure_hash': record.sha256(b'another procedure')},
+                          written_utc=utc(OPENED))
+        elif change == 'invalid':
+            record.append(path, 'spend', {'store': STORE, 'procedure_hash': PROC}, written_utc=utc(OPENED))
+        elif change == 'replace':
+            replacement = write(tmp_path, [('genesis', {'prior_groups': {}}, OPENED)], 'replacement.jsonl')
+            replacement.replace(path)
+        else:
+            path.unlink()
+        return seen
+
+    with monkeypatch.context() as patch:
+        patch.setattr(record, 'check', after_check)
+        assert main(['verify', str(path)]) == 0
+    said = capsys.readouterr()
+    head = record.sha256(before.split(b'\n')[-2])
+    assert said.out.splitlines()[0] == f'chain     6 lines, head {head}'
+    assert 'verdicts  1 as the standard says, each S2 recomputed from its daily series' in said.out
+    assert 'windows   1 closed as opened, 0 open' in said.out
+    assert f'neff      {STORE} 3, cut {standard.sidak(3):.6f}' in said.out
+    assert said.err == ''
+
+    if change in ('invalid', 'remove'):
+        assert main(['verify', str(path)]) == 1
+        later = capsys.readouterr()
+        assert later.out == '' and 'refused' in later.err
+        if change == 'invalid':
+            assert 'counted there already' in later.err
+    else:
+        later_bytes = path.read_bytes()
+        assert main(['verify', str(path)]) == 0
+        later = capsys.readouterr()
+        count = 7 if change == 'append' else 1
+        later_head = record.sha256(later_bytes.split(b'\n')[-2])
+        assert later.out.splitlines()[0] == f'chain     {count} lines, head {later_head}'
+        assert later_head != head and later.err == ''
+
+
+@pytest.mark.parametrize('ending', [b'\n', b'\r\n'])
+def test_verify_head_preserves_the_exact_final_json_bytes(path, capsys, ending):
+    prefix, last, _ = path.read_bytes().rsplit(b'\n', 2)
+    last = json.dumps(json.loads(last), sort_keys=False, separators=(', ', ': ')).encode()
+    path.write_bytes(prefix + b'\n' + last + ending)
+    assert main(['verify', str(path)]) == 0
+    said = capsys.readouterr()
+    head = record.sha256(last + ending[:-1])
+    assert said.out.splitlines()[0] == f'chain     6 lines, head {head}'
+    assert said.err == ''
+
+
+@pytest.mark.parametrize('contents', [b'', b'{"seq":1}'])
+def test_verify_prints_no_head_for_an_empty_or_incomplete_snapshot(tmp_path, capsys, contents):
+    path = tmp_path / 'record.jsonl'
+    path.write_bytes(contents)
+    assert main(['verify', str(path)]) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and 'refused' in said.err
+
+
 @pytest.mark.parametrize('prior', [
     None, [], [[STORE, 2]], 2, '2',
     {STORE: -1}, {STORE: True}, {STORE: False}, {STORE: 1.0}, {STORE: 0.5},

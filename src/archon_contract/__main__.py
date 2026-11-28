@@ -22,11 +22,12 @@ WHEN = '2026-10-26T08:00:00+00:00'
 
 
 def verify(path: Path, bodies: Path | None) -> int:
-    found = record.rows(path.read_bytes())
+    data = path.read_bytes()
+    found = record.rows(data)
     if not found:
         raise record.RecordError(f'{path} holds no genesis')
     seen = record.check(found, bodies)
-    head = record.sha256(path.read_bytes().rstrip(b'\n').rsplit(b'\n', 1)[-1])
+    head = record.sha256(data.rstrip(b'\n').rsplit(b'\n', 1)[-1])
     print(f'chain     {len(found)} lines, head {head}')
     print(f'verdicts  {seen["verdicts"]} as the standard says'
           + (', each S2 recomputed from its daily series' if bodies else ''))
