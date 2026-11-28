@@ -61,9 +61,9 @@ store's markets, which verdicts before 2026-11-21 were judged against.
   and every one counted since, whether or not it reached a verdict. The cut holds the chance that
   luck alone passes S2 for any strategy on that store to 5%, and it tightens with every
   count.
-  Hyperliquid's crypto store and its store including builder-deployed markets overlap, so their
-  prior counts and every evaluation on either store share one Neff. Moving a strategy from one
-  to the other cannot give it a looser luck-test bar. Other stores retain separate counts.
+  Hyperliquid's crypto store, its store including builder-deployed markets and its spot research
+  share one Neff: their prior counts and every evaluation on any of them. Moving a strategy
+  between these stores cannot give it a looser luck-test bar. Other stores retain separate counts.
   Without Bitcoin and the S&P 500 on every tested day there is no mix and no alpha, so the verdict
   fails both. Verdicts judged before 2026-11-21 held R1 against holding the store's markets and
   tested the probabilistic Sharpe of the daily log return over holding instead (`psr_p`), and the

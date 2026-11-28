@@ -31,7 +31,8 @@ from archon_contract import standard, windows
 KINDS = ('genesis', 'register', 'spend', 'verdict', 'window-open', 'window-close', 'window-unscored', 'demotion', 'flagship')
 HYPERLIQUID = 'hyperliquid'
 HYPERLIQUID_ALL = 'hyperliquid-all'
-SHARED_STORES = (HYPERLIQUID, HYPERLIQUID_ALL)
+HYPERLIQUID_SPOT = 'hyperliquid-spot'
+SHARED_STORES = (HYPERLIQUID, HYPERLIQUID_ALL, HYPERLIQUID_SPOT)
 SERIES = ('daily_excess', 'daily_book', 'daily_btc', 'daily_spx')
 
 
@@ -188,7 +189,7 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
 
     A procedure is counted only once registered, and judged only once counted. A verdict's Neff is
     every procedure tried on its store before it (the genesis' ``prior_groups`` plus every count),
-    shared across the two overlapping Hyperliquid stores,
+    shared across Hyperliquid perpetual and spot research,
     its cut is the Sidak cut there, and its R1 and S2 follow from its own figures. With ``bodies``,
     the directory of whole verdicts, each verdict's daily excess is read again and its S2 p-value
     recomputed. A window opens before its first bar, runs ``windows.FORWARD_DAYS``, closes only

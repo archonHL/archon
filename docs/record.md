@@ -55,10 +55,10 @@ A count looks like this:
 - Every line follows the one before it, numbered in order, and the genesis is line 1.
 - A strategy is counted only once registered, and judged only once counted on that store.
 - Each verdict's Neff is every strategy tried on its store before it, its cut is the Sidak cut
-  for that Neff, and its R1 and S2 follow from its own figures. The overlapping `hyperliquid`
-  and `hyperliquid-all` stores share the sum of their genesis counts and every evaluation on
-  either store. Other stores keep separate counts; counting the same strategy on both
-  Hyperliquid stores adds two evaluations, even if only one reaches a verdict.
+  for that Neff, and its R1 and S2 follow from its own figures. The `hyperliquid`,
+  `hyperliquid-all` and `hyperliquid-spot` stores share the sum of their genesis counts and every
+  evaluation on any of them. Other stores keep separate counts; counting the same strategy on
+  two Hyperliquid stores adds two evaluations, even if only one reaches a verdict.
 - The verdict's p-value agrees with its S2 claim. Its procedure, venue and R1 result, when stated
   in the verdict, agree with the record line that contains it.
 - With the whole verdicts in a `verdicts` folder beside the record, each matches its sha256 and
