@@ -59,12 +59,36 @@ A count looks like this:
   and `hyperliquid-all` stores share the sum of their genesis counts and every evaluation on
   either store. Other stores keep separate counts; counting the same strategy on both
   Hyperliquid stores adds two evaluations, even if only one reaches a verdict.
+- The verdict's p-value agrees with its S2 claim. Its procedure, venue and R1 result, when stated
+  in the verdict, agree with the record line that contains it.
 - With the whole verdicts in a `verdicts` folder beside the record, each matches its sha256 and
   its line, and its S2 p-value is recomputed from its daily figures, as the standard it was judged
   under reads them: the strategy's and Bitcoin's daily returns from 2026-11-21, its daily excess
   over holding before.
 - Each window opened before its first bar, runs 50 days, closed only after it
   ended, was compared with its strategy's latest verdict, and withdrew its strategy exactly when
-  the standard says it must. Its withdrawal and close rows must name the procedure in its opening.
+  the standard says it must. A strategy has only one open window at a time, across all stores,
+  and a later window starts after its previous scored or unscored outcome was recorded.
+  Its withdrawal and close rows must name the procedure in its opening.
 - A window that ends without a score has waited 14 days past its end. Its row
   names the sources that stopped and their last observations. It contains no performance figures or withdrawal.
+
+## Checking a revealed commitment
+
+`python -m archon_contract verify-reveal DIGEST --salt-file SALT BODY` checks a supplied reveal.
+`DIGEST` is exactly 64 hexadecimal characters. `SALT` is a file of nonempty raw salt bytes;
+every byte counts, including a leading zero or trailing newline. `BODY` holds a UTF-8 JSON object.
+
+The digest is SHA256 of the salt bytes followed immediately by the canonical body bytes.
+The body uses the record's existing Python JSON convention: sorted keys in every object,
+compact separators, ASCII-escaped Unicode and UTF-8 output, with no final newline. Object key
+order and surrounding whitespace do not matter. Array order, explicitly present empty fields,
+and the distinction between an integer and a floating-point value do. Duplicate object keys
+and non-finite numbers are refused. Decimal and exponent tokens use Python's binary64 `float`
+before serialization; for example, `1e-400` rounds to `0.0`. An independent implementation must
+use the same number encoding.
+
+The Python API is `record.verify_reveal(digest, salt_bytes, body_bytes)`. It returns without
+error when the supplied preimage matches, and raises `RecordError` otherwise. The command
+prints the result without printing the salt or body. It checks preimage equality; authenticated
+registration, wallet identity and reveal timing require the associated public receipts.

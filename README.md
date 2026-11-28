@@ -57,6 +57,10 @@ its own figures, and each window opened before its first bar, ran its full lengt
 its strategy exactly when it should. With the whole verdicts beside the record, it recomputes
 each luck test from its daily figures.
 
+For a revealed submission, `python -m archon_contract verify-reveal DIGEST --salt-file SALT BODY`
+checks the supplied salt and JSON body against its commitment. The [record guide](docs/record.md#checking-a-revealed-commitment)
+defines the input bytes and what that check establishes.
+
 ## Layout
 
 | Path | What it is |

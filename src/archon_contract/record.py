@@ -19,6 +19,7 @@ its removal. The kinds:
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import math
 from datetime import datetime
@@ -40,6 +41,47 @@ class RecordError(ValueError):
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def verify_reveal(commitment: str, salt: bytes, body: bytes) -> None:
+    """Check SHA256(salt || canonical JSON object), without asserting who committed it or when it was revealed.
+
+    The salt is nonempty raw bytes. The body is UTF-8 JSON with unique object keys and finite numbers;
+    canonical bytes use sorted keys, compact separators and ASCII escapes, as the record does.
+    """
+    if (not isinstance(commitment, str) or len(commitment) != 64
+            or any(c not in '0123456789abcdefABCDEF' for c in commitment)):
+        raise RecordError('the commitment must be exactly 64 hexadecimal characters')
+    if not isinstance(salt, bytes) or not salt:
+        raise RecordError('the salt must be nonempty raw bytes')
+    if not isinstance(body, bytes):
+        raise RecordError('the revealed body must be UTF-8 JSON bytes')
+
+    def unique(pairs):
+        found = {}
+        for key, value in pairs:
+            if key in found:
+                raise ValueError('duplicate object key')
+            found[key] = value
+        return found
+
+    def finite(value):
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError('non-finite number')
+        return number
+
+    try:
+        doc = json.loads(body.decode('utf-8'), object_pairs_hook=unique, parse_float=finite, parse_constant=finite)
+        canonical = json.dumps(doc, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode()
+    except (UnicodeError, ValueError, RecursionError):
+        raise RecordError('the revealed body must be UTF-8 JSON with unique keys and finite numbers') from None
+    if not isinstance(doc, dict):
+        raise RecordError('the revealed body must be a JSON object')
+    digest = hashlib.sha256(salt)
+    digest.update(canonical)
+    if not hmac.compare_digest(digest.digest(), bytes.fromhex(commitment)):
+        raise RecordError('the supplied salt and body do not match the commitment')
 
 
 def rows(data: bytes) -> list[dict]:
@@ -83,6 +125,14 @@ def _ms(utc: str) -> int:
 
 def _verdict(r: Mapping, n: int, bodies: Path | None) -> None:
     s2, at = r['s2'], f'record {r["seq"]}'
+    verdict = r['verdict']
+    if verdict['s2']['psr_p'] != s2['psr_p']:
+        raise RecordError(f'{at}: the verdict p-value does not match its S2 claim')
+    for name in ('procedure_hash', 'r1'):
+        if name in verdict and verdict[name] != r[name]:
+            raise RecordError(f'{at}: the verdict {name} differs from its record')
+    if isinstance(verdict.get('store'), Mapping) and 'venue' in verdict['store'] and verdict['store']['venue'] != r['store']:
+        raise RecordError(f'{at}: the verdict venue differs from its recorded store')
     if s2['neff'] != n or not math.isclose(s2['cut'], standard.sidak(n), rel_tol=1e-12):
         raise RecordError(f'{at}: judged at Neff {s2["neff"]}, cut {s2["cut"]}; the store had tried {n} procedures')
     if s2['passes'] != (s2['psr_p'] < s2['cut']):
@@ -146,6 +196,7 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
     the counts it checked and each store's Neff now.
     """
     registered, counted, tried, latest, opened, withdrawn = {}, set(), {}, {}, {}, set()
+    closed_at = {}
     prior = found[0]['prior_groups'] if found else {}
     closed = unscored = verdicts = 0
     for r in found[1:]:
@@ -170,6 +221,10 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
         elif kind == 'window-open':
             if r['procedure_hash'] not in registered:
                 raise RecordError(f'{at}: a window on a procedure not registered')
+            if any(w['procedure_hash'] == r['procedure_hash'] for w in opened.values()):
+                raise RecordError(f'{at}: the procedure already has an open window')
+            if r['procedure_hash'] in closed_at and r['start_ms'] <= closed_at[r['procedure_hash']]:
+                raise RecordError(f'{at}: a window must start after its previous close was recorded')
             if r['end_ms'] - r['start_ms'] != windows.FORWARD_DAYS * windows.DAY_MS:
                 raise RecordError(f'{at}: a window not {windows.FORWARD_DAYS} days long')
             if _ms(r['written_utc']) >= r['start_ms']:
@@ -211,6 +266,7 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
                     raise RecordError(f'{at}: the named input must have an observed timestamp short of the trial')
             closed += 1
             unscored += 1
+            closed_at[r['procedure_hash']] = _ms(r['written_utc'])
         elif kind == 'window-close':
             w = opened.pop(r['window'], None)
             if w is None or _ms(r['written_utc']) < w['end_ms']:
@@ -225,6 +281,7 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
             if windows.withdraws(r, verdict) != (r['window'] in withdrawn):
                 raise RecordError(f'{at}: its strategy\'s withdrawal does not follow from the window')
             closed += 1
+            closed_at[r['procedure_hash']] = _ms(r['written_utc'])
     return {'verdicts': verdicts, 'windows_open': len(opened), 'windows_closed': closed,
             **({'windows_unscored': unscored} if unscored else {}),
             'neff': {s: _neff(s, prior, tried) for s in sorted({*prior, *tried})}}

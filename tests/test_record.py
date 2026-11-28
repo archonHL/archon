@@ -1,3 +1,4 @@
+import hashlib
 import json
 import random
 from datetime import datetime, timedelta, timezone
@@ -11,6 +12,77 @@ STORE = 'hyperliquid'
 PROC = record.sha256(b'procedure one')
 OPENED = datetime(2026, 10, 26, 8, tzinfo=timezone.utc)
 BAR = 4 * 3_600_000
+SALT = b'\x00example salt\n'
+CANONICAL = b'{"empty":[],"items":[1,1.0,{"a":"\\u00e9"}],"label":"example"}'
+COMMITMENT = hashlib.sha256(SALT + CANONICAL).hexdigest()
+
+
+@pytest.mark.parametrize('body', [
+    CANONICAL,
+    '{ "label": "example", "items": [1, 1.0, {"a": "é"}], "empty": [] }\n'.encode(),
+    b'{"items":[1,1e0,{"a":"\\u00e9"}],"label":"example","empty":[]}',
+])
+def test_reveal_uses_the_existing_canonical_json_and_every_salt_byte(body):
+    record.verify_reveal(COMMITMENT, SALT, body)
+    record.verify_reveal(COMMITMENT.upper(), SALT, body)
+
+
+@pytest.mark.parametrize('salt,body,commitment', [
+    (SALT.rstrip(b'\n'), CANONICAL, COMMITMENT),
+    (SALT.hex().encode(), CANONICAL, COMMITMENT),
+    (SALT, CANONICAL.replace(b'example', b'another'), COMMITMENT),
+    (SALT, CANONICAL.replace(b'[1,1.0,', b'[1.0,1,'), COMMITMENT),
+    (SALT, CANONICAL.replace(b'"empty":[],', b''), COMMITMENT),
+    (SALT, CANONICAL.replace(b'1.0', b'1'), COMMITMENT),
+    (SALT, CANONICAL, hashlib.sha256(CANONICAL).hexdigest()),
+    (SALT, CANONICAL, hashlib.sha256(CANONICAL + SALT).hexdigest()),
+])
+def test_reveal_refuses_changed_preimages_and_different_hash_conventions(salt, body, commitment):
+    with pytest.raises(record.RecordError, match='do not match'):
+        record.verify_reveal(commitment, salt, body)
+
+
+@pytest.mark.parametrize('commitment', ['', '0' * 63, '0' * 65, 'x' * 64, ' ' + '0' * 64, '0' * 64 + '\n'])
+def test_reveal_requires_a_complete_hexadecimal_digest(commitment):
+    with pytest.raises(record.RecordError, match='64 hexadecimal'):
+        record.verify_reveal(commitment, SALT, CANONICAL)
+
+
+def test_reveal_refuses_an_empty_salt_even_when_the_bare_hash_matches():
+    with pytest.raises(record.RecordError, match='nonempty raw bytes'):
+        record.verify_reveal(hashlib.sha256(CANONICAL).hexdigest(), b'', CANONICAL)
+
+
+@pytest.mark.parametrize('body', [
+    b'', b'[]', b'null', b'1', b'{"a":1,"a":2}', b'{"x":{"a":1,"a":2}}',
+    b'{"x":NaN}', b'{"x":Infinity}', b'{"x":-Infinity}', b'{"x":1e400}', b'{"x":-1e400}',
+    b'{"x":1}{"y":2}', b'\xff', b'{"x":',
+])
+def test_reveal_refuses_ambiguous_or_invalid_json_objects(body):
+    with pytest.raises(record.RecordError, match='body must be'):
+        record.verify_reveal(COMMITMENT, SALT, body)
+
+
+def test_reveal_command_reports_only_the_check_and_handles_file_errors(tmp_path, capsys):
+    salt, body = tmp_path / 'salt', tmp_path / 'body'
+    salt.write_bytes(SALT)
+    body.write_bytes(CANONICAL)
+    args = ['verify-reveal', COMMITMENT, '--salt-file', str(salt), str(body)]
+    assert main(args) == 0
+    said = capsys.readouterr()
+    assert said.out == 'The supplied salt and body match the commitment.\n' and said.err == ''
+    body.write_bytes(CANONICAL.replace(b'example', b'changed'))
+    assert main(args) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and 'do not match' in said.err and 'changed' not in said.err
+    body.write_bytes(b'{"hidden":"unpublished detail", "hidden":0}')
+    assert main(args) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and 'unpublished detail' not in said.err and 'unique keys' in said.err
+    salt.unlink()
+    assert main(args) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and 'refused' in said.err and 'Traceback' not in said.err
 
 
 def utc(when: datetime) -> str:
@@ -209,6 +281,73 @@ def test_a_verdict_since_2026_11_21_is_checked_on_its_mix_and_alpha(tmp_path):
                               name='short.jsonl').read_bytes())
     with pytest.raises(record.RecordError, match='do not give the S2 p-value'):
         record.check(short, tmp_path / 'verdicts')
+
+
+@pytest.mark.parametrize('version', [1, 2])
+@pytest.mark.parametrize('with_bodies', [False, True])
+def test_the_verdict_p_value_must_agree_with_its_s2_claim(tmp_path, version, with_bodies):
+    lines = base(tmp_path)[:3]
+    row = (verdict_lines if version == 1 else version_2_line)(tmp_path, 3)
+    assert row['s2']['passes']
+    bodies = tmp_path / 'verdicts'
+    doc = json.loads((bodies / f'{row["verdict_sha256"]}.json').read_bytes())
+    doc['s2']['psr_p'] = 0.75
+    whole = json.dumps(doc, sort_keys=True).encode()
+    row['verdict_sha256'] = record.sha256(whole)
+    row['verdict'] = {k: v for k, v in doc.items() if k not in record.SERIES}
+    (bodies / f'{row["verdict_sha256"]}.json').write_bytes(whole)
+    found = record.rows(write(tmp_path, [*lines, ('verdict', row, OPENED)]).read_bytes())
+    with pytest.raises(record.RecordError, match='p-value.*S2 claim'):
+        record.check(found, bodies if with_bodies else None)
+
+
+@pytest.mark.parametrize('claim', ['procedure_hash', 'venue', 'r1'])
+@pytest.mark.parametrize('with_bodies', [False, True])
+def test_a_verdict_cannot_contradict_its_recorded_identity(tmp_path, claim, with_bodies):
+    lines = base(tmp_path)[:3]
+    row = version_2_line(tmp_path, 3)
+    bodies = tmp_path / 'verdicts'
+    doc = json.loads((bodies / f'{row["verdict_sha256"]}.json').read_bytes())
+    if claim == 'venue':
+        doc['store'] = {'venue': 'binance'}
+    else:
+        doc[claim] = record.sha256(b'another procedure') if claim == 'procedure_hash' else not row['r1']
+    whole = json.dumps(doc, sort_keys=True).encode()
+    row['verdict_sha256'] = record.sha256(whole)
+    row['verdict'] = {k: v for k, v in doc.items() if k not in record.SERIES}
+    (bodies / f'{row["verdict_sha256"]}.json').write_bytes(whole)
+    found = record.rows(write(tmp_path, [*lines, ('verdict', row, OPENED)]).read_bytes())
+    with pytest.raises(record.RecordError, match=claim):
+        record.check(found, bodies if with_bodies else None)
+
+
+@pytest.mark.parametrize('venue', [STORE, 'binance'])
+def test_a_procedure_cannot_open_overlapping_windows_on_any_store(tmp_path, venue):
+    lines = base(tmp_path)
+    first = lines[-1][1]
+    lines.append(('window-open', {**first, 'venue': venue, 'start_ms': first['start_ms'] + BAR,
+                                  'end_ms': first['end_ms'] + BAR}, OPENED + timedelta(hours=1)))
+    with pytest.raises(record.RecordError, match='already has an open window'):
+        record.check(record.rows(write(tmp_path, lines).read_bytes()))
+
+
+def test_a_procedure_can_open_its_next_window_after_its_previous_close(tmp_path):
+    lines = closed(tmp_path)
+    when = lines[-1][2] + timedelta(hours=1)
+    start, end = windows.opening(int(when.timestamp() * 1000), BAR)
+    lines.append(('window-open', {'procedure_hash': PROC, 'venue': STORE, 'start_ms': start, 'end_ms': end}, when))
+    seen = record.check(record.rows(write(tmp_path, lines).read_bytes()), tmp_path / 'verdicts')
+    assert seen['windows_open'] == seen['windows_closed'] == 1
+
+
+@pytest.mark.parametrize('venue', [STORE, 'binance'])
+def test_a_closed_window_cannot_be_reopened_as_a_backdated_overlapping_trial(tmp_path, venue):
+    lines = closed(tmp_path)
+    first = lines[4][1]
+    lines.append(('window-open', {**first, 'venue': venue, 'start_ms': first['start_ms'] + BAR,
+                                  'end_ms': first['end_ms'] + BAR}, OPENED + timedelta(hours=1)))
+    with pytest.raises(record.RecordError, match='after its previous close was recorded'):
+        record.check(record.rows(write(tmp_path, lines).read_bytes()), tmp_path / 'verdicts')
 
 
 def test_a_window_must_open_before_its_first_bar_and_run_its_days(tmp_path):

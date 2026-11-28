@@ -1,6 +1,7 @@
 """Check a copy of the record, print a cut, or watch the record refuse an edit.
 
     python -m archon_contract verify RECORD     # the chain, then every verdict and window against the standard
+    python -m archon_contract verify-reveal DIGEST --salt-file SALT BODY  # the supplied commitment preimage
     python -m archon_contract cut NEFF          # the p-value S2 must fall below after NEFF procedures
     python -m archon_contract demo              # write a small record, edit it, watch verify refuse
 """
@@ -96,11 +97,19 @@ def main(argv: list[str] | None = None) -> int:
     ve = sub.add_parser('verify', help='check a copy of the record against its chain and the standard')
     ve.add_argument('record', type=Path)
     ve.add_argument('--bodies', type=Path, help='the whole verdicts (default: verdicts/ beside the record, if present)')
+    reveal = sub.add_parser('verify-reveal', help='check a supplied salt and JSON object against a commitment')
+    reveal.add_argument('commitment', help='the expected SHA256 digest, as 64 hexadecimal characters')
+    reveal.add_argument('--salt-file', type=Path, required=True, help='the raw salt bytes, used without trimming')
+    reveal.add_argument('body', type=Path, help='the revealed UTF-8 JSON object')
     cu = sub.add_parser('cut', help='the p-value S2 must fall below after NEFF procedures')
     cu.add_argument('neff', type=int)
     sub.add_parser('demo', help='write a small record, edit it, and watch verify refuse')
     args = parser.parse_args(argv)
     try:
+        if args.command == 'verify-reveal':
+            record.verify_reveal(args.commitment, args.salt_file.read_bytes(), args.body.read_bytes())
+            print('The supplied salt and body match the commitment.')
+            return 0
         if args.command == 'verify':
             beside = args.record.parent / 'verdicts'
             return verify(args.record, args.bodies or (beside if beside.is_dir() else None))
@@ -108,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f'{standard.sidak(args.neff):.6g}')
             return 0
         return demo()
-    except (record.RecordError, ValueError) as exc:
+    except (record.RecordError, ValueError, OSError) as exc:
         print(f'refused   {exc}', file=sys.stderr)
         return 1
 
