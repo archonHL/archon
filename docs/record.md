@@ -53,6 +53,8 @@ A count looks like this:
 ## What `verify` checks
 
 - Every line follows the one before it, numbered in order, and the genesis is line 1.
+- The genesis supplies `prior_groups` as an object of nonnegative integer counts. An empty object
+  or a zero count is valid; booleans, fractional values and negative counts are refused.
 - A strategy is counted only once registered, and judged only once counted on that store.
 - Each verdict's Neff is every strategy tried on its store before it, its cut is the Sidak cut
   for that Neff, and its R1 and S2 follow from its own figures. The `hyperliquid`,

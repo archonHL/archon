@@ -198,7 +198,9 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
     """
     registered, counted, tried, latest, opened, withdrawn = {}, set(), {}, {}, {}, set()
     closed_at = {}
-    prior = found[0]['prior_groups'] if found else {}
+    prior = found[0].get('prior_groups') if found else {}
+    if not isinstance(prior, dict) or any(type(n) is not int or n < 0 for n in prior.values()):
+        raise RecordError('record 1: prior_groups must be an object of nonnegative integer counts')
     closed = unscored = verdicts = 0
     for r in found[1:]:
         kind, at = r['kind'], f'record {r["seq"]}'

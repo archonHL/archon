@@ -89,9 +89,10 @@ def utc(when: datetime) -> str:
     return when.isoformat(timespec='seconds')
 
 
-def verdict_lines(tmp_path, n: int, *, r1=True):
-    rng = random.Random(5)
-    excess = [rng.gauss(0.002, 0.01) for _ in range(500)]
+def verdict_lines(tmp_path, n: int, *, r1=True, excess=None):
+    if excess is None:
+        rng = random.Random(5)
+        excess = [rng.gauss(0.002, 0.01) for _ in range(500)]
     ret = 30.0 if r1 else 20.0
     levels = {str(fee): {'return_pct': ret, 'drawdown_pct': -20.0, 'hold': {'return_pct': 25.0, 'drawdown_pct': -40.0}}
               for fee in (standard.FEE_BPS, standard.STRESS_FEE_BPS)}
@@ -166,6 +167,57 @@ def test_a_whole_record_checks(path, tmp_path):
     assert found[1]['prev_sha256'] == record.sha256(path.read_bytes().split(b'\n')[0])
     seen = record.check(found, tmp_path / 'verdicts')
     assert seen == {'verdicts': 1, 'windows_open': 0, 'windows_closed': 1, 'neff': {STORE: 3}}
+
+
+@pytest.mark.parametrize('prior', [
+    None, [], [[STORE, 2]], 2, '2',
+    {STORE: -1}, {STORE: True}, {STORE: False}, {STORE: 1.0}, {STORE: 0.5},
+    {STORE: '1'}, {STORE: None}, {STORE: []}, {'another': -1},
+])
+def test_prior_counts_must_be_nonnegative_json_integers(tmp_path, prior):
+    path = write(tmp_path, [('genesis', {'prior_groups': prior}, OPENED)])
+    with pytest.raises(record.RecordError, match='record 1: prior_groups'):
+        record.check(record.rows(path.read_bytes()))
+
+
+def test_a_genesis_must_state_its_prior_counts(tmp_path):
+    path = write(tmp_path, [('genesis', {}, OPENED)])
+    with pytest.raises(record.RecordError, match='record 1: prior_groups'):
+        record.check(record.rows(path.read_bytes()))
+
+
+@pytest.mark.parametrize('prior,neff', [
+    ({}, {}),
+    ({STORE: 0}, {STORE: 0}),
+    ({STORE: 1, record.HYPERLIQUID_SPOT: 2, 'another': 4},
+     {STORE: 3, record.HYPERLIQUID_SPOT: 3, 'another': 4}),
+])
+def test_empty_zero_and_positive_prior_counts_remain_valid(tmp_path, prior, neff):
+    path = write(tmp_path, [('genesis', {'prior_groups': prior}, OPENED)])
+    assert record.check(record.rows(path.read_bytes()))['neff'] == neff
+
+
+@pytest.mark.parametrize('with_bodies', [False, True])
+def test_negative_prior_trials_cannot_certify_a_spurious_s2_pass(tmp_path, with_bodies):
+    line = verdict_lines(tmp_path, 1, excess=[-0.01] * 2 + [0.01] * 11)
+    assert standard.sidak(2) < line['s2']['psr_p'] < standard.sidak(1)
+    assert line['s2']['passes']
+    lines = [('genesis', {'prior_groups': {STORE: 1, record.HYPERLIQUID_SPOT: -1}}, OPENED),
+             ('register', {'procedure_hash': PROC}, OPENED),
+             ('spend', {'store': STORE, 'procedure_hash': PROC}, OPENED),
+             ('verdict', line, OPENED)]
+    found = record.rows(write(tmp_path, lines).read_bytes())
+    bodies = tmp_path / 'verdicts' if with_bodies else None
+    with pytest.raises(record.RecordError, match='record 1: prior_groups'):
+        record.check(found, bodies)
+    lines[0] = ('genesis', {'prior_groups': {STORE: 1, record.HYPERLIQUID_SPOT: 0}}, OPENED)
+    honest = record.rows(write(tmp_path, lines, 'honest.jsonl').read_bytes())
+    with pytest.raises(record.RecordError, match='the store had tried 2 procedures'):
+        record.check(honest, bodies)
+    line['s2'].update(neff=2, cut=standard.sidak(2), passes=False)
+    corrected = record.rows(write(tmp_path, lines, 'corrected.jsonl').read_bytes())
+    assert not corrected[-1]['s2']['passes']
+    assert record.check(corrected, bodies)['verdicts'] == 1
 
 
 def test_a_flagship_row_is_chained_and_changes_no_count(tmp_path):
