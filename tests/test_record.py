@@ -302,6 +302,72 @@ def test_a_flagship_row_is_chained_and_changes_no_count(tmp_path):
         record.rows(path.read_bytes().replace(b'owner decision', b'owner decided'))
 
 
+@pytest.mark.parametrize('missing_first_predecessor', [False, True])
+def test_flagship_history_allows_returning_to_an_earlier_registered_procedure(tmp_path, missing_first_predecessor):
+    lines = closed(tmp_path)
+    original = record.check(record.rows(write(tmp_path, lines, 'before.jsonl').read_bytes()), tmp_path / 'verdicts')
+    second, third = record.sha256(b'second procedure'), record.sha256(b'third procedure')
+    when = OPENED + timedelta(days=windows.FORWARD_DAYS + 2)
+    lines.extend(('register', {'procedure_hash': h}, when) for h in (second, third))
+    previous = None
+    for target in (PROC, second, third, PROC):
+        body = {'procedure_hash': target, 'replaces': previous, 'reason': 'owner decision',
+                'since_utc': utc(OPENED - timedelta(days=100)) if previous is None else utc(when)}
+        if previous is None and missing_first_predecessor:
+            body.pop('replaces')
+        lines.append(('flagship', body, when))
+        previous = target
+        when += timedelta(minutes=1)
+    found = record.rows(write(tmp_path, lines).read_bytes())
+    assert record.check(found, tmp_path / 'verdicts') == original
+    assert found[-1]['procedure_hash'] == PROC
+
+
+@pytest.mark.parametrize('mistake', [
+    'first predecessor', 'first unregistered', 'missing target', 'unhashable target',
+    'later unregistered', 'wrong predecessor', 'missing predecessor', 'repeat', 'registered afterward',
+])
+def test_flagship_history_refuses_a_broken_transition_even_when_the_hash_chain_links(tmp_path, capsys, mistake):
+    lines = closed(tmp_path)
+    second, third = record.sha256(b'second procedure'), record.sha256(b'third procedure')
+    unknown = record.sha256(b'unregistered procedure')
+    when = OPENED + timedelta(days=windows.FORWARD_DAYS + 2)
+    if mistake != 'registered afterward':
+        lines.append(('register', {'procedure_hash': second}, when))
+    lines.append(('register', {'procedure_hash': third}, when))
+    first = {'procedure_hash': PROC, 'replaces': None, 'reason': 'owner decision', 'since_utc': utc(when)}
+    next_ = {**first, 'procedure_hash': third, 'replaces': PROC}
+    if mistake == 'first predecessor':
+        first['replaces'] = second
+    elif mistake == 'first unregistered':
+        first['procedure_hash'] = unknown
+    elif mistake == 'missing target':
+        first.pop('procedure_hash')
+    elif mistake == 'unhashable target':
+        first['procedure_hash'] = []
+    elif mistake == 'later unregistered':
+        next_['procedure_hash'] = unknown
+    elif mistake == 'wrong predecessor':
+        next_['replaces'] = second
+    elif mistake == 'missing predecessor':
+        next_.pop('replaces')
+    elif mistake == 'repeat':
+        next_['procedure_hash'] = PROC
+    else:
+        next_['procedure_hash'] = second
+    lines.extend([('flagship', first, when), ('flagship', next_, when + timedelta(minutes=1))])
+    if mistake == 'registered afterward':
+        lines.append(('register', {'procedure_hash': second}, when + timedelta(minutes=2)))
+    path = write(tmp_path, lines)
+    found = record.rows(path.read_bytes())
+    assert len(found) == len(lines)  # Every line and hash link is intact.
+    with pytest.raises(record.RecordError, match='flagship'):
+        record.check(found, tmp_path / 'verdicts')
+    assert main(['verify', str(path)]) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and 'flagship' in said.err and 'Traceback' not in said.err
+
+
 def test_lines_are_canonical_json(path):
     for line in path.read_bytes().splitlines():
         assert line == json.dumps(json.loads(line), sort_keys=True, separators=(',', ':')).encode()

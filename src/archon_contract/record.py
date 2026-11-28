@@ -198,6 +198,7 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
     """
     registered, counted, tried, latest, opened, withdrawn = {}, set(), {}, {}, {}, set()
     closed_at = {}
+    flagship = None
     prior = found[0].get('prior_groups') if found else {}
     if not isinstance(prior, dict) or any(type(n) is not int or n < 0 for n in prior.values()):
         raise RecordError('record 1: prior_groups must be an object of nonnegative integer counts')
@@ -208,6 +209,15 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
             if r['procedure_hash'] in registered:
                 raise RecordError(f'{at}: the procedure is already registered')
             registered[r['procedure_hash']] = r.get('procedure')
+        elif kind == 'flagship':
+            target = r.get('procedure_hash')
+            if not isinstance(target, str) or target not in registered:
+                raise RecordError(f'{at}: the flagship procedure is not registered')
+            if target == flagship:
+                raise RecordError(f'{at}: the procedure is already the flagship')
+            if r.get('replaces') != flagship:
+                raise RecordError(f'{at}: the flagship does not replace the current procedure')
+            flagship = target
         elif kind == 'spend':
             key = (r['store'], r['procedure_hash'])
             if r['procedure_hash'] not in registered or key in counted:

@@ -49,7 +49,7 @@ A count looks like this:
 | `demotion` | When a window withdraws a strategy | The window and why |
 | `window-close` | Once the window has ended | The replay, the hosted run's return, and the verdict it was compared with |
 | `window-unscored` | Once a required data source is still short 14 days after the end | The window, strategy and last observed timestamp of each stalled source |
-| `flagship` | When a strategy becomes the one every hosted account trades | Its hash, the day it took over, why, and the strategy it replaced. The latest is current. It never changes a verdict, a listing or a window |
+| `flagship` | When a strategy becomes the one every hosted account trades | Its hash, the day it took over, why, and the strategy it replaced. The latest is current. Earlier verdicts and window records stay intact |
 
 ## What `verify` checks
 
@@ -57,6 +57,9 @@ A count looks like this:
 - The genesis supplies `prior_groups` as an object of nonnegative integer counts. An empty object
   or a zero count is valid; booleans, fractional values and negative counts are refused.
 - A strategy is counted only once registered, and judged only once counted on that store.
+- A flagship transition names a previously registered strategy, different from the current one.
+  Its `replaces` names the current flagship; the first has no predecessor (`null` or absent).
+  A strategy can return after another has replaced it. These history checks do not judge the choice.
 - Each verdict's Neff is every strategy tried on its store before it, its cut is the Sidak cut
   for that Neff, and its R1 and S2 follow from its own figures. The `hyperliquid`,
   `hyperliquid-all` and `hyperliquid-spot` stores share the sum of their genesis counts and every
