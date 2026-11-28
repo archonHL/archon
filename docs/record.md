@@ -96,6 +96,10 @@ A count looks like this:
   they do not replay the trades or assume that every intermediate bar was observed.
   If a scored close supplies replay bar or market counts, each must be a positive integer.
   Older compact closes can omit either count; the counts do not establish complete market or bar coverage.
+  Replay return and drawdown must be finite numbers. Supplied hold figures, fees and non-null hosted
+  returns must also be finite numbers, never booleans. An absent or null hosted return remains unavailable.
+  A referenced verdict must supply a finite numeric stress drawdown, including in its whole body when supplied.
+  These checks make the withdrawal comparison readable; they do not recompute replay performance.
 - A window that ends without a score has waited 14 days past its end. Its row
   names the sources that stopped and their last observations. It contains no performance figures or withdrawal.
 

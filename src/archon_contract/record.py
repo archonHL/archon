@@ -163,6 +163,22 @@ def _check_time(utc, moment: int, at: str, field: str) -> None:
     raise RecordError(f'{at}: the {field} does not match its recorded window boundary')
 
 
+def _check_number(value, at: str, field: str) -> None:
+    try:
+        if type(value) in (int, float) and math.isfinite(value):
+            return
+    except OverflowError:
+        pass
+    raise RecordError(f'{at}: {field} must be a finite number')
+
+
+def _stress_drawdown(verdict: Mapping):
+    try:
+        return verdict['levels'][str(standard.STRESS_FEE_BPS)]['drawdown_pct']
+    except (KeyError, TypeError):
+        return None
+
+
 def _procedure_hash(procedure: Mapping) -> str:
     defaults = {'markets': [], 'gates': [], 'liquid': {}, 'lag': 0, 'shorts': {}, 'sleeves': [],
                 'classes': [], 'store': '', 'tranches': 0}
@@ -197,7 +213,8 @@ def _check_definition(procedure, digest: str, at: str) -> None:
     raise RecordError(f'{at}: the supplied procedure definition does not match its hash')
 
 
-def _verdict(r: Mapping, n: int, bodies: Path | None) -> None:
+def _verdict(r: Mapping, n: int, bodies: Path | None) -> Mapping:
+    """Verify the verdict, returning its whole body when one is supplied."""
     s2, at = r['s2'], f'record {r["seq"]}'
     verdict = r['verdict']
     if verdict['s2']['psr_p'] != s2['psr_p']:
@@ -213,10 +230,15 @@ def _verdict(r: Mapping, n: int, bodies: Path | None) -> None:
         raise RecordError(f'{at}: judged at Neff {s2["neff"]}, cut {s2["cut"]}; the store had tried {n} procedures')
     if s2['passes'] != (s2['psr_p'] < s2['cut']):
         raise RecordError(f'{at}: S2 says {s2["passes"]} for p {s2["psr_p"]} against the cut {s2["cut"]}')
-    if r['r1'] != r1_of(r['verdict']):
+    try:
+        r1 = r1_of(verdict)
+    except (KeyError, TypeError):
+        _check_number(_stress_drawdown(verdict), at, 'verdict stress drawdown_pct')
+        raise RecordError(f'{at}: its verdict cannot supply the R1 comparison') from None
+    if r['r1'] != r1:
         raise RecordError(f'{at}: R1 says {r["r1"]}, and its figures at both costs say otherwise')
     if bodies is None:
-        return
+        return verdict
     try:
         whole = (bodies / f'{r["verdict_sha256"]}.json').read_bytes()
     except FileNotFoundError:
@@ -233,6 +255,7 @@ def _verdict(r: Mapping, n: int, bodies: Path | None) -> None:
         again = standard.mix([doc['daily_btc'][d] for d in days], [doc['daily_spx'][d] for d in days])
         if not all(math.isclose(again[k], doc['benchmarks']['mix'][k], rel_tol=1e-9, abs_tol=1e-9) for k in again):
             raise RecordError(f'{at}: its daily series do not give the mix it was judged against')
+    return doc
 
 
 def r1_of(verdict: Mapping) -> bool:
@@ -274,7 +297,7 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
     the counts it checked and each store's Neff now.
     """
     registered, counted, tried, latest, opened, withdrawn = {}, set(), {}, {}, {}, set()
-    closed_at = {}
+    closed_at, checked_risk = {}, {}
     flagship = None
     prior = found[0].get('prior_groups') if found else {}
     if not isinstance(prior, dict) or any(type(n) is not int or n < 0 for n in prior.values()):
@@ -307,7 +330,7 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
             key = (r['store'], r['procedure_hash'])
             if key not in counted:
                 raise RecordError(f'{at}: a verdict on a procedure not counted on its store before it ran')
-            _verdict(r, _neff(r['store'], prior, tried), bodies)
+            checked_risk[r['seq']] = _stress_drawdown(_verdict(r, _neff(r['store'], prior, tried), bodies))
             latest[key] = r['seq']
             verdicts += 1
         elif kind == 'window-open':
@@ -384,13 +407,27 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
                 raise RecordError(f'{at}: closes a different procedure from its window')
             if r['verdict_seq'] != latest.get((w['venue'], w['procedure_hash'])):
                 raise RecordError(f'{at}: scored against a verdict other than its procedure\'s latest')
+            paper = r.get('paper')
+            if not isinstance(paper, Mapping):
+                raise RecordError(f'{at}: replay figures must be an object')
+            for field in ('return_pct', 'drawdown_pct'):
+                _check_number(paper.get(field), at, 'replay ' + field)
+            for field in ('hold_return_pct', 'hold_drawdown_pct', 'fee_bps'):
+                if field in paper:
+                    _check_number(paper[field], at, 'replay ' + field)
+            for field in ('parity_return_pct', 'testnet_return_pct'):
+                if r.get(field) is not None:
+                    _check_number(r[field], at, field)
             for field in ('bars', 'markets'):
-                if field in r['paper'] and (type(r['paper'][field]) is not int or r['paper'][field] < 1):
+                if field in paper and (type(paper[field]) is not int or paper[field] < 1):
                     raise RecordError(f'{at}: replay {field} must be a positive integer')
             for field, edge in (('first_close_utc', 'start_ms'), ('last_close_utc', 'end_ms')):
-                if field in r['paper']:
-                    _check_time(r['paper'][field], w[edge], at, 'replay ' + field)
+                if field in paper:
+                    _check_time(paper[field], w[edge], at, 'replay ' + field)
             verdict = found[r['verdict_seq'] - 1]['verdict'] if r['verdict_seq'] else None
+            if verdict is not None:
+                _check_number(_stress_drawdown(verdict), at, 'verdict stress drawdown_pct')
+                _check_number(checked_risk[r['verdict_seq']], at, 'whole verdict stress drawdown_pct')
             if windows.withdraws(r, verdict) != (r['window'] in withdrawn):
                 raise RecordError(f'{at}: its strategy\'s withdrawal does not follow from the window')
             closed += 1

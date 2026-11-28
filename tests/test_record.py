@@ -837,6 +837,156 @@ def test_compact_and_sparse_scored_windows_keep_independent_optional_counts(tmp_
     assert '1 closed as opened' in said.out and said.err == ''
 
 
+BAD_FIGURES = [None, False, True, '0', [], {}, float('nan'), float('inf'), -float('inf'), 10**400]
+BAD_FIGURE_IDS = ['null', 'false', 'true', 'string', 'array', 'object', 'nan', 'infinity', 'negative-infinity', 'huge']
+
+
+@pytest.mark.parametrize('field', ['return_pct', 'drawdown_pct', 'hold_return_pct', 'hold_drawdown_pct', 'fee_bps'])
+@pytest.mark.parametrize('value', BAD_FIGURES, ids=BAD_FIGURE_IDS)
+def test_scored_window_figures_are_finite_numbers(tmp_path, capsys, field, value):
+    lines = closed(tmp_path)
+    lines[-1][1]['paper'][field] = value
+    path = write(tmp_path, lines)
+    with pytest.raises(record.RecordError, match=f'replay {field} must be a finite number'):
+        record.check(record.rows(path.read_bytes()), tmp_path / 'verdicts')
+    assert main(['verify', str(path)]) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and f'replay {field}' in said.err and 'Traceback' not in said.err
+
+
+@pytest.mark.parametrize('field', ['return_pct', 'drawdown_pct'])
+def test_scored_window_figures_require_both_replay_results(tmp_path, field):
+    lines = closed(tmp_path)
+    lines[-1][1]['paper'].pop(field)
+    with pytest.raises(record.RecordError, match=f'replay {field} must be a finite number'):
+        record.check(record.rows(write(tmp_path, lines).read_bytes()))
+
+
+@pytest.mark.parametrize('paper', [None, [], False, ''])
+def test_scored_window_figures_need_a_replay_object(tmp_path, capsys, paper):
+    lines = closed(tmp_path)
+    lines[-1][1]['paper'] = paper
+    path = write(tmp_path, lines)
+    with pytest.raises(record.RecordError, match='replay figures must be an object'):
+        record.check(record.rows(path.read_bytes()))
+    assert main(['verify', str(path)]) == 1
+    assert 'replay figures must be an object' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('field', ['testnet_return_pct', 'parity_return_pct'])
+@pytest.mark.parametrize('value', BAD_FIGURES[1:], ids=BAD_FIGURE_IDS[1:])
+def test_scored_window_figures_reject_invalid_supplied_hosted_returns(tmp_path, capsys, field, value):
+    lines = closed(tmp_path)
+    # A raw return is still a reported figure when adjusted parity is explicitly unavailable.
+    lines[-1][1].update(parity_return_pct=None)
+    lines[-1][1][field] = value
+    path = write(tmp_path, lines)
+    with pytest.raises(record.RecordError, match=f'{field} must be a finite number'):
+        record.check(record.rows(path.read_bytes()))
+    assert main(['verify', str(path)]) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and field in said.err and 'Traceback' not in said.err
+
+
+@pytest.mark.parametrize('hosted,withdrawn', [
+    ({}, False), ({'testnet_return_pct': None}, False),
+    ({'testnet_return_pct': 5}, False), ({'testnet_return_pct': 5.0001}, True),
+    ({'testnet_return_pct': 1}, False), ({'testnet_return_pct': 0.9999}, True),
+    ({'testnet_return_pct': 900, 'parity_return_pct': None}, False),
+    ({'testnet_return_pct': 900, 'parity_return_pct': 3}, False),
+])
+def test_scored_window_figures_preserve_parity_absence_precedence_and_exact_boundary(tmp_path, hosted, withdrawn):
+    lines = closed(tmp_path, demoted=withdrawn)
+    lines[-1][1].pop('testnet_return_pct')
+    lines[-1][1].update(hosted)
+    assert record.check(record.rows(write(tmp_path, lines).read_bytes()))['windows_closed'] == 1
+
+
+@pytest.mark.parametrize('zero', [0, 0.0])
+def test_scored_window_figures_accept_real_zero_and_optional_comparisons(tmp_path, zero):
+    lines = closed(tmp_path)
+    lines[-1][1]['paper'] = dict.fromkeys(
+        ('return_pct', 'drawdown_pct', 'hold_return_pct', 'hold_drawdown_pct', 'fee_bps'), zero)
+    assert record.check(record.rows(write(tmp_path, lines).read_bytes()))['windows_closed'] == 1
+
+
+@pytest.mark.parametrize('value', BAD_FIGURES, ids=BAD_FIGURE_IDS)
+def test_scored_window_figures_need_a_numeric_referenced_stress_drawdown_even_after_failed_r1(tmp_path, capsys, value):
+    lines = closed(tmp_path)
+    judged = lines[3][1]
+    judged['r1'] = False
+    judged['verdict']['levels'][str(standard.FEE_BPS)]['return_pct'] = 20.0
+    judged['verdict']['levels'][str(standard.STRESS_FEE_BPS)]['drawdown_pct'] = value
+    bodies = tmp_path / 'verdicts'
+    whole = json.loads((bodies / f'{judged["verdict_sha256"]}.json').read_bytes())
+    data = json.dumps({**whole, **judged['verdict']}, sort_keys=True).encode()
+    judged['verdict_sha256'] = record.sha256(data)
+    (bodies / f'{judged["verdict_sha256"]}.json').write_bytes(data)
+    path = write(tmp_path, lines)
+    with pytest.raises(record.RecordError, match='verdict stress drawdown_pct must be a finite number'):
+        record.check(record.rows(path.read_bytes()))
+    assert main(['verify', str(path)]) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and 'verdict stress drawdown_pct' in said.err and 'Traceback' not in said.err
+
+
+@pytest.mark.parametrize('level', [None, {}, []])
+def test_scored_window_figures_refuse_an_unreadable_referenced_stress_level(tmp_path, level):
+    lines = closed(tmp_path)
+    judged = lines[3][1]
+    judged['r1'] = False
+    judged['verdict']['levels'][str(standard.FEE_BPS)]['return_pct'] = 20.0
+    judged['verdict']['levels'][str(standard.STRESS_FEE_BPS)] = level
+    with pytest.raises(record.RecordError, match='verdict stress drawdown_pct must be a finite number'):
+        record.check(record.rows(write(tmp_path, lines).read_bytes()))
+
+
+def test_scored_window_figures_check_the_whole_verdict_without_boolean_numeric_aliases(tmp_path, capsys):
+    lines = closed(tmp_path, demoted=True)
+    judged = lines[3][1]
+    bodies = tmp_path / 'verdicts'
+    whole = json.loads((bodies / f'{judged["verdict_sha256"]}.json').read_bytes())
+    judged['r1'] = False
+    judged['verdict']['levels'][str(standard.FEE_BPS)]['return_pct'] = 20.0
+    judged['verdict']['levels'][str(standard.STRESS_FEE_BPS)]['drawdown_pct'] = 0.0
+    whole['levels'] = copy.deepcopy(judged['verdict']['levels'])
+    whole['levels'][str(standard.STRESS_FEE_BPS)]['drawdown_pct'] = False
+    data = json.dumps(whole, sort_keys=True).encode()
+    judged['verdict_sha256'] = record.sha256(data)
+    (bodies / f'{judged["verdict_sha256"]}.json').write_bytes(data)
+    path = write(tmp_path, lines)
+    with pytest.raises(record.RecordError, match='whole verdict stress drawdown_pct must be a finite number'):
+        record.check(record.rows(path.read_bytes()), bodies)
+    assert main(['verify', str(path), '--bodies', str(bodies)]) == 1
+    assert 'whole verdict stress drawdown_pct' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('bad', ['missing level', 'missing drawdown', 'null', 'object'])
+def test_scored_window_figures_refuse_unreadable_stress_reached_by_r1(tmp_path, capsys, bad):
+    lines = closed(tmp_path)
+    judged = version_2_line(tmp_path, 3)
+    assert judged['r1'] is True  # This comparison reaches stress instead of stopping at the ordinary cost.
+    bodies = tmp_path / 'verdicts'
+    whole = json.loads((bodies / f'{judged["verdict_sha256"]}.json').read_bytes())
+    levels = judged['verdict']['levels']
+    if bad == 'missing level':
+        levels.pop(str(standard.STRESS_FEE_BPS))
+    elif bad == 'missing drawdown':
+        levels[str(standard.STRESS_FEE_BPS)].pop('drawdown_pct')
+    else:
+        levels[str(standard.STRESS_FEE_BPS)]['drawdown_pct'] = None if bad == 'null' else {}
+    data = json.dumps({**whole, **judged['verdict']}, sort_keys=True).encode()
+    judged['verdict_sha256'] = record.sha256(data)
+    (bodies / f'{judged["verdict_sha256"]}.json').write_bytes(data)
+    lines[3] = ('verdict', judged, OPENED)
+    path = write(tmp_path, lines)
+    with pytest.raises(record.RecordError, match='verdict stress drawdown_pct must be a finite number'):
+        record.check(record.rows(path.read_bytes()), bodies)
+    assert main(['verify', str(path)]) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and 'verdict stress drawdown_pct' in said.err and 'Traceback' not in said.err
+
+
 @pytest.mark.parametrize('drawdown, demoted, ok', [(-10.0, False, True), (-25.0, True, True),
                                                    (-25.0, False, False), (-10.0, True, False)])
 def test_a_window_withdraws_its_strategy_exactly_when_it_should(tmp_path, drawdown, demoted, ok):
