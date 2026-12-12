@@ -3,7 +3,7 @@
     python -m archon_contract verify RECORD     # the chain, then every verdict and window against the standard
     python -m archon_contract verify-reveal DIGEST --salt-file SALT BODY  # the supplied commitment preimage
     python -m archon_contract cut NEFF          # the p-value S2 must fall below after NEFF procedures
-    python -m archon_contract demo              # write a small record, edit it, watch verify refuse
+    python -m archon_contract demo [--save DIR]  # edit a temporary copy and optionally keep the original
 """
 from __future__ import annotations
 
@@ -37,7 +37,12 @@ def verify(path: Path, bodies: Path | None) -> int:
     return 0
 
 
-def demo() -> int:
+def demo(save: Path | None = None) -> int:
+    if save is not None:
+        try:
+            save.mkdir(parents=True)
+        except FileExistsError:
+            raise ValueError(f'{save} already exists. Choose a new directory for --save.') from None
     rng = random.Random(7)
     btc = [rng.gauss(0.0, 0.03) for _ in range(730)]
     spx = [rng.gauss(0.0003, 0.01) for _ in range(730)]
@@ -48,7 +53,8 @@ def demo() -> int:
                          'cash_return_pct': 8.2, 'hold': {'return_pct': 40.0, 'drawdown_pct': -52.0}}
               for fee in (standard.FEE_BPS, standard.STRESS_FEE_BPS)}
     with tempfile.TemporaryDirectory() as tmp:
-        path, bodies = Path(tmp) / 'record.jsonl', Path(tmp) / 'verdicts'
+        original = save if save is not None else Path(tmp)
+        path, bodies = original / 'record.jsonl', original / 'verdicts'
         bodies.mkdir()
         p, n = standard.alpha_p(book, [btc, spx]), 3
         doc = {'standard_version': 2, 'levels': levels, 'r1': standard.r1(levels, mix), 's2': {'psr_p': p},
@@ -69,26 +75,28 @@ def demo() -> int:
             print(f'wrote     {r["seq"]} {kind:<11} prev {str(r["prev_sha256"])[:12]}')
         verify(path, bodies)
 
-        text = path.read_text()
-        path.write_text(text.replace('"r1":true', '"r1":false', 1))
+        edited = Path(tmp) / 'edited.jsonl'
+        edited.write_text(path.read_text().replace('"r1":true', '"r1":false', 1))
         print('edited    line 4: R1 true -> false')
         try:
-            record.rows(path.read_bytes())
+            record.rows(edited.read_bytes())
             return 1
         except record.RecordError as exc:
             print(f'refused   {exc}')
 
-        path.unlink()
+        rewritten = Path(tmp) / 'rewritten.jsonl'
         for kind, body in lines:
             if kind == 'verdict':
                 body = {**body, 'r1': False}
-            record.append(path, kind, body, written_utc=WHEN)
+            record.append(rewritten, kind, body, written_utc=WHEN)
         print('rewrote   the chain from line 4 on, so every hash links again')
         try:
-            record.check(record.rows(path.read_bytes()), bodies)
+            record.check(record.rows(rewritten.read_bytes()), bodies)
             return 1
         except record.RecordError as exc:
             print(f'refused   {exc}')
+    if save is not None:
+        print(f'saved     {path} and {bodies}/')
     return 0
 
 
@@ -104,7 +112,9 @@ def main(argv: list[str] | None = None) -> int:
     reveal.add_argument('body', type=Path, help='the revealed UTF-8 JSON object')
     cu = sub.add_parser('cut', help='the p-value S2 must fall below after NEFF procedures')
     cu.add_argument('neff', type=int)
-    sub.add_parser('demo', help='write a small record, edit it, and watch verify refuse')
+    de = sub.add_parser('demo', help='edit a synthetic record twice and see why verify refuses each edit')
+    de.add_argument('--save', type=Path, metavar='DIR',
+                    help='keep the original record and verdict with its daily series in a new directory')
     args = parser.parse_args(argv)
     try:
         if args.command == 'verify-reveal':
@@ -117,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == 'cut':
             print(f'{standard.sidak(args.neff):.6g}')
             return 0
-        return demo()
+        return demo(args.save)
     except (record.RecordError, ValueError, OSError) as exc:
         print(f'refused   {exc}', file=sys.stderr)
         return 1

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="900" height="386" viewBox="0 0 900 386" role="img" aria-labelledby="title desc">
+  <title id="title">One target, three account plans</title>
+  <desc id="desc">The example target is five units. Starting at two requires buying three. Starting at seven requires selling two. An account holding five needs no order.</desc>
+  <defs>
+    <linearGradient id="held" x2="0" y2="1">
+      <stop stop-color="#bffbe9"/><stop offset="1" stop-color="#72d8bd"/>
+    </linearGradient>
+    <pattern id="reduce" width="10" height="10" patternTransform="rotate(32)" patternUnits="userSpaceOnUse">
+      <rect width="10" height="10" fill="#352f47"/>
+      <path d="M1 0V10" stroke="#dac6ff" stroke-width="3"/>
+    </pattern>
+    <rect id="unit" width="48" height="50" rx="6" fill="url(#held)"/>
+    <rect id="add" width="48" height="50" rx="6" stroke="#97fce4" stroke-width="2" stroke-dasharray="6 4" fill="#144f43"/>
+    <rect id="sell" width="48" height="50" rx="6" fill="url(#reduce)" stroke="#d7bbff" stroke-width="1.5"/>
+    <g id="five">
+      <use xlink:href="#unit"/><use xlink:href="#unit" x="56"/><use xlink:href="#unit" x="112"/>
+      <use xlink:href="#unit" x="168"/><use xlink:href="#unit" x="224"/>
+    </g>
+    <g id="ruler" stroke="#458173">
+      <path d="M0 0H448" stroke-width="1.2"/>
+      <path d="M0 0H449" stroke-dasharray="1 55" stroke-width="12"/>
+    </g>
+  </defs>
+  <rect width="900" height="386" rx="16" fill="#042420"/>
+  <g font-family="Inter,Helvetica,Arial,sans-serif" fill="#f6fefd">
+    <g font-size="26">
+      <text x="43" y="52" fill="#b5d5cd">Held</text>
+      <text x="454" y="52" fill="#97fce4" font-weight="600" text-anchor="middle">Target · 5</text>
+      <text x="696" y="52" fill="#b5d5cd">Plan</text>
+    </g>
+    <g transform="translate(174 78)">
+      <use xlink:href="#ruler"/><use xlink:href="#ruler" y="270"/>
+      <path d="M280-11V280" stroke="#97fce4" stroke-width="2"/>
+      <path d="M272-12H288L280 0Z" fill="#97fce4"/>
+    </g>
+    <g transform="translate(178 106)">
+      <use xlink:href="#unit"/><use xlink:href="#unit" x="56"/>
+      <use xlink:href="#add" x="112"/><use xlink:href="#add" x="168"/><use xlink:href="#add" x="224"/>
+      <path d="M126 25H146M136 15V35M182 25H202M192 15V35M238 25H258M248 15V35" stroke="#afffea" stroke-width="3.5"/>
+      <use xlink:href="#five" y="82"/><use xlink:href="#sell" x="280" y="82"/><use xlink:href="#sell" x="336" y="82"/>
+      <use xlink:href="#five" y="164"/>
+    </g>
+    <path d="M475 131H658M583 213H658M475 295H658" stroke="#61978c" stroke-dasharray="3 7" stroke-width="2"/>
+    <g font-size="31" font-weight="500">
+      <text x="43" y="142">2 units</text><text x="43" y="224">7 units</text><text x="43" y="306">5 units</text>
+      <text x="696" y="142" fill="#97fce4">Buy 3</text><text x="696" y="224" fill="#dbc8ff">Sell 2</text>
+      <text x="696" y="306">No order</text>
+    </g>
+  </g>
+</svg>

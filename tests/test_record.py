@@ -96,6 +96,49 @@ def test_reveal_command_reports_only_the_check_and_handles_file_errors(tmp_path,
     assert said.out == '' and 'refused' in said.err and 'Traceback' not in said.err
 
 
+def test_demo_keeps_the_original_record_and_daily_series_only_on_request(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert main(['demo']) == 0
+    demo = capsys.readouterr()
+    assert demo.err == '' and not list(tmp_path.iterdir())
+    assert 'refused   line 5' in demo.out and 'refused   record 4' in demo.out
+
+    assert main(['demo', '--save', 'sample']) == 0
+    saved = capsys.readouterr()
+    assert saved.err == '' and saved.out.startswith(demo.out)
+    sample = tmp_path / 'sample'
+    path, bodies = sample / 'record.jsonl', sample / 'verdicts'
+    assert set(sample.iterdir()) == {path, bodies}
+    found = record.rows(path.read_bytes())
+    assert [r['kind'] for r in found] == ['genesis', 'register', 'spend', 'verdict', 'window-open']
+    assert found[3]['r1'] is True
+    verdict = bodies / f'{found[3]["verdict_sha256"]}.json'
+    assert list(bodies.iterdir()) == [verdict]
+    whole = json.loads(verdict.read_bytes())
+    assert all(len(whole[key]) == 730 for key in ('daily_book', 'daily_btc', 'daily_spx'))
+
+    assert main(['verify', str(path)]) == 0
+    checked = capsys.readouterr()
+    assert checked.err == '' and checked.out in demo.out
+    assert 'each S2 recomputed from its daily series' in checked.out
+
+
+@pytest.mark.parametrize('kind', ['file', 'directory'])
+def test_demo_refuses_an_existing_destination(tmp_path, capsys, kind):
+    dest = tmp_path / 'sample'
+    if kind == 'file':
+        dest.write_text('keep this')
+    else:
+        dest.mkdir()
+    assert main(['demo', '--save', str(dest)]) == 1
+    said = capsys.readouterr()
+    assert said.out == '' and f'{dest} already exists' in said.err
+    if kind == 'file':
+        assert dest.read_text() == 'keep this'
+    else:
+        assert not list(dest.iterdir())
+
+
 def utc(when: datetime) -> str:
     return when.isoformat(timespec='seconds')
 
@@ -710,6 +753,8 @@ def test_a_window_is_never_read_early(tmp_path):
 @pytest.mark.parametrize('field', ['start_utc', 'end_utc', 'first_close_utc', 'last_close_utc'])
 @pytest.mark.parametrize('change', ['different instant', 'fractional millisecond', 'submicrosecond',
                                    'fractional offset', 'empty fraction', 'empty comma fraction',
+                                   'repeated fraction', 'repeated offset fraction',
+                                   'fractional minute', 'fractional offset minute',
                                    'invalid offset minute', 'invalid offset second', 'naive', 'invalid'])
 def test_supplied_window_dates_must_match_the_exact_recorded_instants(tmp_path, capsys, field, change):
     lines = closed(tmp_path)
@@ -726,6 +771,13 @@ def test_supplied_window_dates_must_match_the_exact_recorded_instants(tmp_path, 
         value = when.strftime('%Y-%m-%dT%H:%M:%S') + '+00:00:00.5'
     elif change in ('empty fraction', 'empty comma fraction'):
         value = when.strftime('%Y-%m-%dT%H:%M:%S') + ('.' if change == 'empty fraction' else ',') + '+00:00'
+    elif change == 'fractional minute':
+        value = when.strftime('%Y-%m-%dT%H:%M') + '.5+00:00:00.5'
+    elif change == 'fractional offset minute':
+        value = when.strftime('%Y-%m-%dT%H:%M:%S') + '.5+00:00.5'
+    elif change in ('repeated fraction', 'repeated offset fraction'):
+        suffix = '.0.0Z' if change == 'repeated fraction' else '+00:00:00.0.0'
+        value = when.strftime('%Y-%m-%dT%H:%M:%S') + suffix
     elif change in ('invalid offset minute', 'invalid offset second'):
         delta = timedelta(hours=1) if change == 'invalid offset minute' else timedelta(minutes=1)
         offset = '+00:60' if change == 'invalid offset minute' else '+00:00:60'
@@ -744,7 +796,8 @@ def test_supplied_window_dates_must_match_the_exact_recorded_instants(tmp_path, 
 
 
 @pytest.mark.parametrize('format_', ['ordinary offset', 'compact offset', 'hour offset', 'long zeroes',
-                                    'fractional offset', 'fine offset', 'basic date', 'week date', 'dot separator'])
+                                    'fractional offset', 'fine offset', 'negative fractional offset',
+                                    'basic date', 'week date', 'dot separator'])
 def test_supplied_window_dates_accept_equivalent_aware_formats(tmp_path, format_):
     lines = closed(tmp_path)
     opening, closing = lines[4][1], lines[-1][1]
@@ -763,9 +816,13 @@ def test_supplied_window_dates_accept_equivalent_aware_formats(tmp_path, format_
                        'dot separator': '%Y-%m-%d.%H:%M:%SZ'}[format_]
             opening[edge + '_utc'] = closing['paper'][field] = when.strftime(pattern)
         else:
+            if format_ == 'negative fractional offset':
+                when -= timedelta(seconds=1)
             suffix = {'long zeroes': '.000000000000Z', 'fractional offset': '.5+00:00:00.5',
-                      'fine offset': '.0000001+00:00:00.0000001'}[format_]
+                      'fine offset': '.0000001+00:00:00.0000001',
+                      'negative fractional offset': ',75-00:00:00,25'}[format_]
             opening[edge + '_utc'] = closing['paper'][field] = when.strftime('%Y-%m-%dT%H:%M:%S') + suffix
+            continue  # Fractional precision is independent of the runtime's ISO parser.
         try:
             datetime.fromisoformat(opening[edge + '_utc'].replace('Z', '+00:00'))
         except ValueError:
@@ -785,7 +842,10 @@ def test_timestamp_padding_is_independent_of_integer_and_decimal_runtime_limits(
     lines = closed(tmp_path)
     opening = lines[4][1]
     when = datetime.fromtimestamp(opening['end_ms'] / 1000, timezone.utc)
-    lines[-1][1]['paper']['last_close_utc'] = when.strftime('%Y-%m-%dT%H:%M:%S') + '.' + '0' * 4301 + 'Z'
+    stamp = when.strftime('%Y-%m-%dT%H:%M:%S')
+    fraction = '123' + '0' * 4301 + '1'
+    opening['end_utc'] = f'{stamp}.{fraction}+00:00:00.{fraction}'
+    lines[-1][1]['paper']['last_close_utc'] = stamp + '.' + '0' * 4301 + 'Z'
     found = record.rows(write(tmp_path, lines).read_bytes())
     set_limit = getattr(sys, 'set_int_max_str_digits', None)
     limit = sys.get_int_max_str_digits() if set_limit else None
@@ -795,6 +855,9 @@ def test_timestamp_padding_is_independent_of_integer_and_decimal_runtime_limits(
         with localcontext() as context:
             context.prec = 2
             assert record.check(found, tmp_path / 'verdicts')['windows_closed'] == 1
+            found[4]['end_utc'] += '1'
+            with pytest.raises(record.RecordError, match='window boundary'):
+                record.check(found, tmp_path / 'verdicts')
     finally:
         if set_limit:
             set_limit(limit)

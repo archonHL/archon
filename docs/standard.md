@@ -1,9 +1,14 @@
 # The standard
 
-One evaluator decides whether a strategy beats holding the same markets, and whether that win is
-more than luck. Every strategy is judged by it the same way, and nothing else lists one. The
-code in [`standard.py`](../src/archon_contract/standard.py) states the cut, the luck test and the
-comparison with holding; this page states the whole standard.
+[Archon](../README.md) · [Architecture](architecture.md) · [Record format](record.md) · [Python walkthrough](walkthrough.md)
+
+A candidate has to beat cash and an equal mix of Bitcoin, the S&P 500 and cash at two
+cost levels. How much evidence remains after accounting for market moves and the number
+of attempts determines which [listing tier](#listing) it can earn.
+
+[`standard.py`](../src/archon_contract/standard.py) implements the benchmark, R1, the
+luck test and its cutoff. [`windows.py`](../src/archon_contract/windows.py) implements
+the timing and withdrawal rules.
 
 ## One strategy is one trial
 
@@ -19,6 +24,8 @@ hash and a new count.
 
 ## The walk-forward
 
+![Each row represents one more six-month test. Only earlier windows influence the setting used in the next test.](../assets/readme/walk-forward.svg)
+
 - **Markets, as known at the time.** A market joins a window when, at the window's first bar, it
   has the history the strategy needs, still trades, and has funding on record for every hour it
   could be held. Flat candles from before a market listed are dropped before anything reads them.
@@ -32,10 +39,11 @@ hash and a new count.
 
 ## Costs
 
-Every change of position is charged 5.5 bps a side: the venue's taker fee plus
-Archon's builder fee. Funding is charged on both sides as it settled: a long pays a positive
-rate, a short receives it. The whole walk-forward, the choice of settings included, runs
-again at 8.5 bps.
+At the base rate each change of position is charged 5.5 bps a side. The whole
+walk-forward, including the choice of settings, runs again at 8.5 bps.
+Both runs add the surcharge for each market’s cost class, including builder-deployed
+markets. Funding follows the actual settlements. At a positive rate the long pays and
+the short receives.
 
 ## The benchmark
 
@@ -57,10 +65,10 @@ store's markets, which verdicts before 2026-11-21 were judged against.
   one-sided p-value uses the larger of the Newey-West error (Bartlett weights,
   `floor(4 * (n/100)^(2/9))` lags) and the ordinary one, and must fall below the Sidak cut
   `1 - (1 - 0.05)^(1/Neff)`,
-  where Neff counts every strategy tried on that store: the ones tried before the record opened,
-  and every one counted since, whether or not it reached a verdict. The cut holds the chance that
-  luck alone passes S2 for any strategy on that store to 5%, and it tightens with every
-  count.
+  where Neff counts every strategy tried on that store: the ones tried before the record opened
+  and every one counted since, whether or not it reached a verdict. For a fixed number of
+  independent trials with no edge and uniformly distributed p-values, the cut holds the chance that
+  luck alone passes S2 for any strategy on that store to 5%. The cutoff tightens with every count.
   Hyperliquid's crypto store, its store including builder-deployed markets and its spot research
   share one Neff: their prior counts and every evaluation on any of them. Moving a strategy
   between these stores cannot give it a looser luck-test bar. Other stores retain separate counts.
@@ -73,6 +81,11 @@ store's markets, which verdicts before 2026-11-21 were judged against.
 
 Every verdict also reports, without judging on them, the share of test windows that beat their
 hold on both counts, the median window's edge, and the mean edge without the two best windows.
+
+![An example p-value of 0.001 clears S2 at 51 attempts and misses at 52.](../assets/readme/cut.svg)
+
+For this example, run `python -m archon_contract cut 51` and `python -m archon_contract cut 52`
+with the package installed. The comparison is strict. A p-value equal to the cutoff fails S2.
 
 ## Listing
 
@@ -103,6 +116,8 @@ Nothing keeps the catalogue full. When no strategy passes, nothing is listed.
 
 ## Forward windows
 
+![Register before the first close. After the fixed end, score the replay or wait for missing inputs. A window still missing inputs after the grace period can end unscored.](../assets/readme/window.svg)
+
 A 50-day forward window trades one setting of a strategy on live Hyperliquid
 prices from the next close after it's written. It's never shortened, re-dated or scored early. Once
 it ends, it's scored once, by replaying the strategy on the window's closed prices with the same
@@ -110,10 +125,10 @@ book and costs as the test. If a required signal or cohort capture still falls s
 14 days after the last close, the trial can end without a score. The record names
 each stalled source and its last observation. The strategy can enter another trial.
 
-A window checks that real trading matches the test, and it never lists a strategy. It withdraws
-one for good when:
+A window can withdraw a strategy, never list one. Either of these conditions triggers a
+permanent withdrawal.
 
-- a hosted run of the same window strays from the replay by more than 2 points of
-  return after its funding is priced on the replay venue, or
-- the window falls deeper than the strategy fell over its whole walk-forward at
+- A hosted run of the same window strays from the replay by more than 2 points of
+  return after its funding is priced on the replay venue.
+- The window falls deeper than the strategy fell over its whole walk-forward at
   8.5 bps.

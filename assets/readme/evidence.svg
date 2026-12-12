@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="900" height="476" viewBox="0 0 900 476" role="img" aria-labelledby="title desc">
+  <title id="title">What the verifier reads</title>
+  <desc id="desc">The record supplies the links and reported figures. Its verdict hash identifies a separate file. Daily strategy, Bitcoin and S&amp;P 500 series in that file let the verifier recompute the mix and S2.</desc>
+  <defs>
+    <g id="file">
+      <path d="M0 10Q0 0 10 0H82L114 32V128Q114 138 104 138H10Q0 138 0 128Z" fill="#fcfffe" stroke="#146957" stroke-width="2"/>
+      <path d="M82 0V23Q82 32 91 32H114" fill="#b3f3df" stroke="#146957" stroke-width="2"/>
+    </g>
+    <g id="line" stroke-linecap="round" stroke-width="5">
+      <path d="M16 0H25" stroke="#009777"/><path d="M37 0H96" stroke="#73b3a5"/>
+    </g>
+    <g id="series" fill="#11715e">
+      <rect width="9" height="21" rx="2"/><rect x="14" width="9" height="21" rx="2" opacity=".66"/>
+      <rect x="28" width="9" height="21" rx="2" opacity=".36"/><rect x="42" width="9" height="21" rx="2"/>
+      <rect x="56" width="9" height="21" rx="2" opacity=".5"/><rect x="70" width="9" height="21" rx="2" opacity=".8"/>
+    </g>
+  </defs>
+  <rect x="1" y="1" width="898" height="474" rx="16" stroke="#d7e6e2" fill="#f3faf7"/>
+  <g transform="translate(165 54)">
+    <use xlink:href="#file"/>
+    <use xlink:href="#line" y="43"/><use xlink:href="#line" y="62"/><use xlink:href="#line" y="81"/>
+    <rect x="8" y="91" width="98" height="18" rx="3" fill="#86f1d0"/>
+    <path d="M16 100H25M37 100H96" stroke-linecap="round" stroke-width="5" stroke="#075a4b"/>
+    <use xlink:href="#line" y="119"/>
+  </g>
+  <g transform="translate(617 54)">
+    <use xlink:href="#file" x="16" y="-16"/><use xlink:href="#file" x="8" y="-8"/><use xlink:href="#file"/>
+    <use xlink:href="#series" x="18" y="46"/><use xlink:href="#series" x="18" y="74" opacity=".7"/>
+    <use xlink:href="#series" x="18" y="102" opacity=".5"/>
+  </g>
+  <path d="M275 154H338Q358 154 358 134V131Q358 111 378 111H595M585 102L595 111L585 120" stroke="#11715e" stroke-width="3" fill="none"/>
+  <g font-family="Inter,Helvetica,Arial,sans-serif" text-anchor="middle" fill="#03211c">
+    <text x="462" y="91" font-size="24" fill="#075a4b">Verdict SHA-256</text>
+    <g font-size="30" font-weight="600">
+      <text x="222" y="244">Record</text><text x="675" y="244">Full verdicts</text>
+    </g>
+    <g fill="#38605b" font-size="25">
+      <text x="222" y="283">One event per line</text><text x="675" y="283">Daily series included</text>
+    </g>
+    <path d="M48 317H852M450 345V438" stroke="#b3cec5" stroke-width="2"/>
+    <g font-size="27" fill="#075a4b" font-weight="500">
+      <text x="222" y="381">Check links, decisions</text><text x="222" y="418">and window rules</text>
+      <text x="675" y="381">Also recompute the mix</text><text x="675" y="418">and the S2 p-value</text>
+    </g>
+  </g>
+</svg>

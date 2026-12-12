@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="428" viewBox="0 0 900 428" role="img" aria-labelledby="title desc">
+  <title id="title">Fit on the past, score the next six months</title>
+  <desc id="desc">Read left to right, then down. The first test uses a year of history. Each completed half-year joins the history available for choosing the next setting.</desc>
+  <defs>
+    <pattern id="future" width="10" height="10" patternTransform="rotate(35)" patternUnits="userSpaceOnUse">
+      <path d="M0 0V10" stroke="#b8d3cd" stroke-width="3"/>
+    </pattern>
+    <linearGradient id="past">
+      <stop stop-color="#c1eee0"/><stop offset="1" stop-color="#8fedce"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="898" height="426" rx="16" stroke="#d7e6e2" fill="#f3faf7"/>
+  <g font-family="Inter,Helvetica,Arial,sans-serif" text-anchor="middle" fill="#03211c">
+    <g font-size="25" fill="#38605b">
+      <text x="276" y="51">Year 1</text><text x="564" y="51">Year 2</text><text x="780" y="51">Year 3</text>
+      <path d="M136 66H416M424 66H704M712 66H848" stroke="#96b9af" stroke-width="2"/>
+      <text x="204" y="103">Jan</text><text x="348" y="103">Jul</text>
+      <text x="492" y="103">Jan</text><text x="636" y="103">Jul</text><text x="780" y="103">Jan</text>
+    </g>
+    <g fill="url(#past)">
+      <rect x="136" y="125" width="280" height="62" rx="7"/>
+      <rect x="136" y="209" width="424" height="62" rx="7"/>
+      <rect x="136" y="293" width="568" height="62" rx="7"/>
+    </g>
+    <path d="M276 126V186M276 210V270M276 294V354M420 210V270M420 294V354M564 294V354" stroke="#70bba6" stroke-dasharray="3 4" stroke-width="2"/>
+    <g fill="#075a4b">
+      <rect x="424" y="125" width="136" height="62" rx="7"/>
+      <rect x="568" y="209" width="136" height="62" rx="7"/>
+      <rect x="712" y="293" width="136" height="62" rx="7"/>
+    </g>
+    <g fill="url(#future)">
+      <rect x="568" y="125" width="280" height="62" rx="7"/>
+      <rect x="712" y="209" width="136" height="62" rx="7"/>
+    </g>
+    <g font-size="26" text-anchor="start">
+      <text x="39" y="165">Run 1</text><text x="39" y="249">Run 2</text><text x="39" y="333">Run 3</text>
+      <text x="155" y="165">Fit</text><text x="155" y="249">Fit</text><text x="155" y="333">Fit</text>
+    </g>
+    <g fill="#fff" font-size="27" font-weight="600">
+      <text x="492" y="165">Test</text><text x="636" y="249">Test</text><text x="780" y="333">Test</text>
+    </g>
+    <g stroke="#075a4b" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M492 187V228M485 221L492 228L499 221M636 271V312M629 305L636 312L643 305"/>
+    </g>
+    <rect x="137" y="379" width="34" height="22" rx="3" fill="url(#future)"/>
+    <text x="187" y="398" fill="#38605b" font-size="24" text-anchor="start">Future prices stay out of reach</text>
+  </g>
+</svg>

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="970" height="434" viewBox="-70 0 970 434" role="img" aria-labelledby="title desc">
+  <title id="title">The same p-value at two trial counts</title>
+  <desc id="desc">The Sidak cutoff falls as the trial count rises from 49 to 54. A hypothetical p-value of 0.001 is below the cutoff at 51 trials and above it at 52.</desc>
+  <defs>
+    <pattern id="grid" width="136" height="120" patternUnits="userSpaceOnUse" x="127" y="82">
+      <path d="M0 120V0H136" fill="none" stroke="#cadad5" stroke-width="1.5"/>
+    </pattern>
+    <linearGradient id="wash" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#35e4b7" stop-opacity=".36"/><stop offset="1" stop-color="#35e4b7" stop-opacity=".04"/>
+    </linearGradient>
+  </defs>
+  <rect x="-69" y="1" width="968" height="432" rx="16" stroke="#d7e6e2" fill="#f3faf7"/>
+  <g font-family="Inter,Helvetica,Arial,sans-serif" fill="#03211c">
+    <rect x="50" y="60" width="800" height="284" fill="url(#grid)"/>
+    <path d="M50 82H850M50 322H850" stroke="#cadad5"/>
+    <g font-size="23" text-anchor="end" fill="#38605b">
+      <text x="35" y="90">0.00105</text><text x="35" y="210">0.00100</text><text x="35" y="330">0.00095</text>
+    </g>
+    <text x="50" y="41" font-size="24" fill="#38605b">S2 cutoff</text>
+    <text x="850" y="41" font-size="24" fill="#38605b" text-anchor="end">Counted trials</text>
+    <!-- y = 202 - 2400000 * (sidak(n) - .001). Only integer counts are evaluated. -->
+    <path d="M127 91L263 141.2L399 189.4L535 235.8L671 280.4L807 323.4V344H127Z" fill="url(#wash)"/>
+    <path d="M127 91L263 141.2L399 189.4L535 235.8L671 280.4L807 323.4" fill="none" stroke="#087863" stroke-width="4"/>
+    <path d="M50 202H850" fill="none" stroke="#7351a3" stroke-width="3" stroke-dasharray="9 7"/>
+    <text x="846" y="184" font-size="27" text-anchor="end" fill="#63408c" font-weight="600">p = 0.001</text>
+    <g fill="#f3faf7" stroke="#087863" stroke-width="3">
+      <circle cx="127" cy="91" r="6"/><circle cx="263" cy="141.2" r="6"/>
+      <circle cx="671" cy="280.4" r="6"/><circle cx="807" cy="323.4" r="6"/>
+    </g>
+    <g fill="none" stroke-width="2">
+      <path d="M399 189.4V115Q399 102 412 102H450" stroke="#076453"/>
+      <path d="M535 235.8V296Q535 309 522 309H450" stroke="#903b32"/>
+    </g>
+    <g stroke="#f3faf7" stroke-width="2">
+      <circle cx="399" cy="189.4" r="8" fill="#076453"/><circle cx="535" cy="235.8" r="8" fill="#a64435"/>
+    </g>
+    <g font-size="30" font-weight="600">
+      <text x="467" y="97" fill="#076453">51 · Pass</text>
+      <text x="433" y="292" text-anchor="end" fill="#903b32">52 · Fail</text>
+    </g>
+    <g font-size="26" font-family="ui-monospace,Menlo,monospace">
+      <text x="467" y="131">0.00100525</text>
+      <text x="433" y="326" text-anchor="end">0.000985923</text>
+    </g>
+    <g font-size="27" fill="#38605b" text-anchor="middle">
+      <text x="127" y="392">49</text><text x="263" y="392">50</text>
+      <text x="399" y="392" fill="#076453" font-weight="700">51</text>
+      <text x="535" y="392" fill="#903b32" font-weight="700">52</text>
+      <text x="671" y="392">53</text><text x="807" y="392">54</text>
+    </g>
+  </g>
+</svg>

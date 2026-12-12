@@ -1,5 +1,7 @@
 # The record
 
+[Archon](../README.md) · [Architecture](architecture.md) · [Evaluation standard](standard.md) · [Python walkthrough](walkthrough.md)
+
 Everything the desk registers, counts, judges and forward-tests is a line in one append-only
 record. [`record.py`](../src/archon_contract/record.py) reads it and checks it.
 
@@ -7,11 +9,13 @@ record. [`record.py`](../src/archon_contract/record.py) reads it and checks it.
 
 The verifier needs a complete `record.jsonl` file. The website’s timeline shows selected fields;
 its rows do not contain all the bytes needed to recompute each hash. Production record and verdict
-files are not included in this repository. The demo creates its own small sample.
+files are not included in this repository. The [walkthrough](walkthrough.md) uses the sample created by `demo --save sample`.
 
 A complete record lets `verify` check the chain and the decisions recorded in it. To recompute S2
 from daily figures, also supply the full verdict files, named by their hashes, in a `verdicts`
 folder beside the record. The command accepts `--bodies` for a different folder.
+
+![The record holds the decisions. Full verdicts add daily data to recompute the mix and S2.](../assets/readme/evidence.svg)
 
 ## Lines and the chain
 
@@ -25,13 +29,18 @@ Every line carries:
 | `prev_sha256` | The sha256 of the exact bytes of the line before it, without its line break; `null` on line 1 |
 | `written_utc` | When it was written |
 
-Line 1 is the genesis, and no other line is. Editing, deleting, reordering or slipping in a line
-changes a hash that the next line names, so the chain breaks there. The newest line has no line
-after it, so a copy proves everything up to its head, and two copies with the same head hold the
-same record. `python -m archon_contract verify` prints the head. The head, line count and results
-describe the same bytes checked by that invocation. Lines appended afterward need another check.
+The first and only `genesis` is line 1. Each following line names the hash of the previous
+line. Change a verdict and leave the next line alone, and the next link breaks.
 
-A count looks like this:
+![The demo edits line 4, breaking the link on line 5. Even with repaired links, the changed R1 field contradicts its embedded verdict.](../assets/readme/chain.svg)
+
+The **head** is the SHA-256 of the last line. `verify` prints it alongside the number of
+lines checked. Compare it with an independently retained head for the same length to detect
+a rewritten history. For a longer copy, compare the hash at the saved line number after
+checking the chain. A shorter copy lacks that checkpoint. On its own, a consistent copy
+cannot establish who published it or whether later rows exist.
+
+Here is a shortened example of a counted attempt.
 
 ```json
 {"kind":"spend","prev_sha256":"…","procedure_hash":"…","seq":3,"store":"hyperliquid","written_utc":"…"}
@@ -74,10 +83,10 @@ A count looks like this:
   two Hyperliquid stores adds two evaluations, even if only one reaches a verdict.
 - The verdict's p-value agrees with its S2 claim. Its procedure hash, venue and R1 result, when stated
   in the verdict, agree with the record line that contains it.
-- With the whole verdicts in a `verdicts` folder beside the record, each matches its sha256 and
-  its line, and its S2 p-value is recomputed from its daily figures, as the standard it was judged
-  under reads them: the strategy's and Bitcoin's daily returns from 2026-11-21, its daily excess
-  over holding before.
+- Each supplied full verdict matches its SHA-256 and its record line. For version 2,
+  the verifier uses daily log returns for the strategy, Bitcoin and the S&P 500 to recompute
+  the S2 p-value. It also recomputes the recorded mix from the two market series and cash
+  when a benchmark is present. Version 1 uses daily excess over holding for S2.
 - Each window opened before its first bar, runs 50 days, closed only after it
   ended, was compared with its strategy's latest verdict, and withdrew its strategy exactly when
   the standard says it must. A strategy has only one open window at a time, across all stores,
@@ -91,7 +100,7 @@ A count looks like this:
   does not certify that the evaluator can read that setting.
   Any supplied opening dates and replay first or last dates must name the same instants as the
   opening's integer millisecond boundaries. Dates carry an explicit UTC or numeric offset;
-  fractional seconds in the clock and offset are compared without rounding. Equivalent time zones
+  only the seconds field can carry a fraction, compared without rounding in both clock and offset. Equivalent time zones
   and precision are accepted; a changed instant is refused. These checks bind the supplied setting and period;
   they do not replay the trades or assume that every intermediate bar was observed.
   If a scored close supplies replay bar or market counts, each must be a positive integer.
@@ -104,6 +113,18 @@ A count looks like this:
   names the sources that stopped and their last observations. It contains no performance figures or withdrawal.
 
 ## Checking a revealed commitment
+
+A commitment fixes the content of a submission before the body is revealed. Here is a
+small example using the [Python API](../src/archon_contract/record.py). The JSON field
+order and whitespace differ, but both encodings give the same canonical bytes.
+
+```python
+from archon_contract import record
+
+salt = b"example salt"
+digest = record.sha256(salt + b'{"a":1,"b":2}')
+record.verify_reveal(digest, salt, b'{ "b": 2, "a": 1 }')
+```
 
 `python -m archon_contract verify-reveal DIGEST --salt-file SALT BODY` checks a supplied reveal.
 `DIGEST` is exactly 64 hexadecimal characters. `SALT` is a file of nonempty raw salt bytes;

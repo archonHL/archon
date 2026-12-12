@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="900" height="404" viewBox="0 0 900 404" role="img" aria-labelledby="title desc">
+  <title id="title">Two edits, two reasons to refuse</title>
+  <desc id="desc">Changing verdict 4 leaves line 5 pointing to the old bytes. Rebuilding the chain repairs that link but leaves conflicting R1 fields on line 4.</desc>
+  <defs>
+    <g id="link" fill="none" stroke="#56a99a" stroke-width="3">
+      <path d="M0 0H107M98-7L107 0L98 7"/>
+    </g>
+    <g id="node"><circle r="24" fill="#0b3932" stroke="#83dfc8" stroke-width="2"/></g>
+    <g id="cross" fill="none" stroke="#ff9e99" stroke-width="4" stroke-linecap="round">
+      <circle r="15" stroke-width="2"/><path d="M-5-5L5 5M-5 5L5-5"/>
+    </g>
+    <g id="tick" fill="none" stroke="#97fce4" stroke-width="3" stroke-linecap="round">
+      <circle r="15" stroke-width="2"/><path d="M-6 0L-1 5L7-5"/>
+    </g>
+  </defs>
+  <rect width="900" height="404" rx="16" fill="#042420"/>
+  <g font-family="Inter,Helvetica,Arial,sans-serif" fill="#f6fefd">
+    <g transform="translate(0 64)" text-anchor="middle">
+      <use xlink:href="#link" x="127"/><use xlink:href="#link" x="295"/>
+      <use xlink:href="#link" x="463"/><use xlink:href="#link" x="631"/>
+      <use xlink:href="#node" x="96"/><use xlink:href="#node" x="264"/><use xlink:href="#node" x="432"/>
+      <circle cx="600" r="35" fill="#ff9e99" opacity=".12"/>
+      <circle cx="600" r="24" fill="#ffb5a9"/>
+      <use xlink:href="#node" x="768"/>
+      <g font-size="28" font-weight="600">
+        <text x="96" y="10">1</text><text x="264" y="10">2</text><text x="432" y="10">3</text>
+        <text x="600" y="10" fill="#331713">4</text><text x="768" y="10">5</text>
+      </g>
+      <g font-family="ui-monospace,Menlo,monospace" font-size="25">
+        <text x="96" y="69">genesis</text><text x="264" y="69">register</text><text x="432" y="69">spend</text>
+        <text x="600" y="69" fill="#ffb5a9">verdict</text><text x="768" y="69">window-open</text>
+      </g>
+    </g>
+    <path d="M36 167H864M36 295H864" stroke="#36625b"/>
+    <g font-size="23" fill="#afd2c9">
+      <text x="40" y="212">Change to line 4</text><text x="402" y="212">Hash chain</text><text x="654" y="212">Verdict</text>
+    </g>
+    <g font-size="28" font-weight="500">
+      <text x="40" y="265">Flip R1</text><text x="40" y="354">Flip R1 and relink</text>
+      <use xlink:href="#cross" x="418" y="255"/><text x="449" y="265" fill="#ffb5a9">Line 5</text>
+      <use xlink:href="#tick" x="418" y="344"/><text x="449" y="354" fill="#97fce4">Valid</text>
+      <text x="654" y="265" fill="#afd2c9">Not reached</text>
+      <use xlink:href="#cross" x="670" y="344"/><text x="701" y="354" fill="#ffb5a9">Line 4</text>
+    </g>
+  </g>
+</svg>

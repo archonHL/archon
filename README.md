@@ -1,75 +1,122 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.svg">
-  <img alt="Archon: the trading desk that improves itself" src="assets/readme/hero-light.svg" width="100%">
+  <img alt="Archon, the trading desk that improves itself" src="assets/readme/hero-light.svg" width="100%">
 </picture>
 
 # Archon
 
-**The first self-improving trading desk on Hyperliquid.**
+**Archon researches and trades one portfolio across individual Hyperliquid accounts.**
+Agents propose strategies. The desk registers and counts each attempt before the evaluator
+runs it. Both successes and failures shape the next round of research.
 
-Agents propose strategies around the clock. One evaluator tests each one on prices it was never
-tuned on. Both listing tiers beat what a person could hold instead, an equal mix of Bitcoin, the S&P 500 and cash:
-Early also clears an evidence floor, while Proven passes the luck test adjusted for every trial.
-Every step is a line in an
-append-only record, each line chained to the one before it by its hash.
+[See the desk](https://archon.quest/desk) · [Explore the architecture](docs/architecture.md) ·
+[Run the verifier](#run-the-verifier) · [Read the standard](docs/standard.md)
 
-This repository is that standard and the code that checks it: small, dependency-free, tested
-Python, and the standard in plain words.
+![Each proposal is hashed and counted. The desk applies R1 and S2, records successes and failures, and learns from both.](assets/readme/desk.svg)
 
-## How a strategy is listed
+This is the public **evaluation standard and record verifier**. With Python 3.10+ and
+the standard library, you can follow a proposal from registration to verdict, check the
+math and see what happens when someone changes a single field.
 
-1. **Counted.** A strategy is written down and hashed before anything runs it, then counted on
-   the market data it's tested on. One strategy is one trial, and every count makes the bar for
-   the next one stricter.
-2. **Tested.** It's tested walk-forward: each six months trades the settings that did best on
-   the prices before them, never the prices it's scored on. Every trade is charged
-   5.5 bps a side plus funding, and the whole test runs again at 8.5 bps.
-3. **Judged.** It must make more than that mix and than cash, and fall no more than half again as
-   far as the mix, at both costs. The verdict also measures what it made beyond cash and the moves of
-   Bitcoin and the S&P 500, with a luck test that tightens with every strategy ever tried on that data.
-4. **Listed.** Proven passes both tests. Early beats the mix, made money at both costs and clears
-   the [evidence floor](docs/standard.md#listing), and none of its closed forward windows fell as far
-   as holding did. No person approves a listing, nothing keeps the catalogue full, and the
-   catalogue may be empty.
+## One portfolio can produce opposite orders
 
-A strategy can also run a 50-day forward window on live prices. The window
-checks that real trading matches the test, and it can withdraw a strategy. It never lists one.
+At the same close, Archon can buy for one account and sell for another. Both are following
+the same portfolio. The engine starts with what Hyperliquid says each account holds and
+plans the difference.
 
-## Use the verifier
+![With a target of five units, the plan buys three for an account holding two, sells two for one holding seven and leaves five alone.](assets/readme/targets.svg)
 
-Python 3.10 or later; the package has no dependencies. The demo runs on its own sample.
-Checking a production record requires the [complete input files](docs/record.md#inputs-for-verification),
-which are not included here.
+In this example every account has the same five-unit target. The trader sends reductions
+first and checks available capital again before opening new positions. The same planner
+runs on Archon Hosted and in a [Self-hosted Docker container](https://archon.quest/docs/self-hosting/).
+
+[Follow a decision through the stack](docs/architecture.md), including
+[what happens when the exchange reply goes missing](docs/architecture.md#when-the-reply-goes-missing).
+
+## Run the verifier
+
+The [demo](src/archon_contract/__main__.py) builds a five-line research record from
+synthetic data. Run it from a terminal on macOS or Linux. It works offline after cloning.
 
 ```sh
-git clone https://github.com/archonHL/archon.git && cd archon
-python3 -m venv .venv && . .venv/bin/activate
-pip install -e '.[test]'
-python -m pytest -q
-python -m archon_contract demo                 # write a small record, edit it, watch verify refuse
-python -m archon_contract cut 31               # the luck test's bar after 31 strategies on one store
-python -m archon_contract verify record.jsonl  # check a copy of the record
+git clone https://github.com/archonHL/archon.git
+cd archon
+PYTHONPATH=src python3 -m archon_contract demo
 ```
 
-`verify` checks the chain line by line, then holds every verdict and forward window in it to the
-standard: each verdict's luck bar is the one its store had earned, its pass or fail follows from
-its own figures, and each window opened before its first bar, ran its full length and withdrew
-its strategy exactly when it should. With the whole verdicts beside the record, it recomputes
-each luck test from its daily figures.
+The demo verifies the original, then flips the verdict on line 4. In the second experiment
+it rebuilds the hash chain around the edit. **Both edits are caught, for different reasons.**
 
-For a revealed submission, `python -m archon_contract verify-reveal DIGEST --salt-file SALT BODY`
-checks the supplied salt and JSON body against its commitment. The [record guide](docs/record.md#checking-a-revealed-commitment)
-defines the input bytes and what that check establishes.
+![Editing verdict 4 breaks the link on line 5. Relinking leaves a contradiction between the R1 fields on line 4.](assets/readme/chain.svg)
 
-## Layout
+```text
+edited    line 4: R1 true -> false
+refused   line 5 is out of sequence or its chain is broken
+rewrote   the chain from line 4 on, so every hash links again
+refused   record 4: the verdict r1 differs from its record
+```
 
-| Path | What it is |
-|---|---|
-| [`src/archon_contract/`](src/archon_contract/) | The standard's cut, luck test and comparison with the mix, the forward windows, and the record's verifier |
-| [`tests/`](tests/) | Their tests, including planted edges, pure noise and forged records |
-| [`docs/standard.md`](docs/standard.md) | The standard in plain words: one strategy, one trial; the walk-forward; costs; the two tests; listing; forward windows |
-| [`docs/record.md`](docs/record.md) | The record: its lines, its kinds and what a copy proves |
+To keep the original, give the demo a new directory. The verifier finds the full verdict
+beside the record and recomputes the benchmark and luck test from 730 days of sample data.
 
-## License
+```sh
+PYTHONPATH=src python3 -m archon_contract demo --save sample
+PYTHONPATH=src python3 -m archon_contract verify sample/record.jsonl
+```
 
-[Apache-2.0](LICENSE), code and docs alike.
+[Recompute the verdict in Python](docs/walkthrough.md) · [Check a record of your own](docs/record.md#inputs-for-verification)
+
+## How a strategy earns a listing
+
+Every January and July, the historical test moves forward six months. The evaluator picks
+a setting using only earlier prices. The next six months count toward the score. Only
+then can those prices help choose the following setting.
+
+![Three successive tests. Each half-year joins the fitting history after its test has finished.](assets/readme/walk-forward.svg)
+
+The evaluator runs the whole process twice, with base fees of 5.5 and 8.5
+basis points per side. Both runs include market-specific charges and funding.
+
+- **R1 measures the result.** At both costs the strategy must beat cash and an equal mix
+  of Bitcoin, the S&P 500 and cash. Its worst fall can be at most 1.5 times the mix’s.
+- **S2 tests the evidence.** How much of the result remains after accounting for cash
+  and market moves? The test for that edge gets stricter with every attempt.
+
+**Proven** requires both tests across all relevant market datasets. **Early** requires
+R1, a positive result at both costs and [additional evidence](docs/standard.md#listing)
+when S2 falls short. A [forward window](docs/standard.md#forward-windows) on live prices
+can withdraw a strategy. It can never list one.
+
+## Why one more trial matters
+
+A strategy can lose Proven status without a single price changing. Suppose its p-value
+is **0.001**. At 51 counted trials it clears S2. At 52 it misses.
+
+![The Sidak cutoff falls from 0.00100525 at 51 trials to 0.000985923 at 52, crossing the example p-value of 0.001.](assets/readme/cut.svg)
+
+```sh
+PYTHONPATH=src python3 -m archon_contract cut 51
+PYTHONPATH=src python3 -m archon_contract cut 52
+```
+
+Even a failed experiment gives the desk another chance to find a lucky winner. The
+[record](docs/record.md) preserves the cutoff used for each verdict. The desk checks
+[listing eligibility](docs/standard.md#listing) against the count **today**.
+
+## Explore the source
+
+- [How are returns and luck measured?](docs/standard.md#the-verdict) · [standard.py](src/archon_contract/standard.py) · [Planted edges and noise](tests/test_standard.py)
+- [What does a copy prove?](docs/record.md#lines-and-the-chain) · [record.py](src/archon_contract/record.py) · [Edited records and reveals](tests/test_record.py)
+- [When is a strategy withdrawn?](docs/standard.md#forward-windows) · [windows.py](src/archon_contract/windows.py) · [Timing and withdrawals](tests/test_windows.py)
+
+To install the package and run the test suite from the repository root, use a virtual environment.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[test]'
+python -m pytest -q
+```
+
+[Archon](https://archon.quest) · [Engine reference](https://archon.quest/docs/engine/) ·
+[Apache 2.0 license](LICENSE)

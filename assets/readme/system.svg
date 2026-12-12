@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="900" height="722" viewBox="0 0 900 722" role="img" aria-labelledby="title desc">
+  <title id="title">The portfolio, the account and the verifier</title>
+  <desc id="desc">The desk writes a record that can be checked offline. The selected portfolio supplies target weights. For each account the planner combines targets with limits and current holdings. The trader sends orders to Hyperliquid, which supplies the positions for the next check.</desc>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#92e5cf" stroke-opacity=".09"/>
+    </pattern>
+    <linearGradient id="glass" x2="1" y2="1">
+      <stop stop-color="#1b5649"/><stop offset="1" stop-color="#0c352e"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="10" markerHeight="10" viewBox="0 0 10 10" orient="auto" refX="8" refY="5">
+      <path d="M2 1L8 5L2 9" fill="none" stroke="#97fce4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <g id="dot"><circle r="6" fill="#042420" stroke="#97fce4" stroke-width="2"/></g>
+  </defs>
+  <rect width="900" height="722" rx="18" fill="#042420"/>
+  <rect x="22" y="24" width="856" height="672" fill="url(#grid)"/>
+  <g stroke="#97fce4" stroke-width="2.5" fill="none" marker-end="url(#arrow)">
+    <path d="M309 94H568"/>
+    <path d="M181 145V243"/>
+    <path d="M181 351V390Q181 407 198 407H302"/>
+    <path d="M720 351V390Q720 407 703 407H598"/>
+    <path d="M450 454V506"/>
+    <path d="M450 584V638"/>
+    <path d="M597 668H794Q820 668 820 642V352"/>
+  </g>
+  <g font-family="Inter,Helvetica,Arial,sans-serif" text-anchor="middle" fill="#f6fefd">
+    <g fill="url(#glass)" stroke="#508e80" stroke-width="1.8">
+      <rect x="51" y="43" width="260" height="102" rx="13"/>
+      <rect x="51" y="248" width="260" height="102" rx="13"/>
+      <rect x="579" y="248" width="282" height="102" rx="13"/>
+      <rect x="305" y="512" width="290" height="72" rx="13"/>
+      <rect x="305" y="642" width="290" height="52" rx="13"/>
+    </g>
+    <rect x="573" y="43" width="288" height="102" rx="13" fill="#213738" stroke="#c9b6ff" stroke-width="2"/>
+    <rect x="308" y="360" width="284" height="94" rx="13" fill="#97fce4"/>
+    <g font-size="29" font-weight="600">
+      <text x="181" y="87">Research desk</text><text x="717" y="87" fill="#e1d6ff">Offline verifier</text>
+      <text x="181" y="292">Portfolio</text><text x="720" y="292">Account state</text>
+      <text x="450" y="400" fill="#03211c">Planner</text>
+      <text x="450" y="558">Trader</text><text x="450" y="678">Hyperliquid</text>
+    </g>
+    <g font-size="24" fill="#b9dad1">
+      <text x="181" y="121">Python + NumPy</text><text x="717" y="121" fill="#d2c2fb">Python standard library</text>
+      <text x="181" y="326">Target weights</text><text x="720" y="326">Holdings and limits</text>
+      <text x="450" y="433" fill="#104c40">Pure function</text>
+      <text x="441" y="75">Record + verdicts</text>
+      <text x="197" y="204" text-anchor="start">Selected combination</text>
+      <text x="466" y="491" text-anchor="start">Order plan</text>
+      <text x="466" y="622" text-anchor="start">Signed orders</text>
+      <text x="801" y="538" text-anchor="end">Positions</text>
+      <text x="801" y="569" text-anchor="end">at next check</text>
+    </g>
+    <g stroke="#4b8b7c" fill="none" stroke-width="1.5" stroke-dasharray="6 6">
+      <path d="M220 525H283M296 430H283V573H296" stroke-width="2" stroke="#90cdbc"/>
+    </g>
+    <g font-size="24" fill="#b9dad1">
+      <text x="116" y="497">Same engine</text><text x="116" y="533" fill="#97fce4">Hosted or</text>
+      <text x="116" y="563" fill="#97fce4">Self-hosted</text>
+    </g>
+  </g>
+  <use xlink:href="#dot" x="311" y="94"/><use xlink:href="#dot" x="181" y="145"/>
+  <use xlink:href="#dot" x="181" y="350"/><use xlink:href="#dot" x="720" y="350"/>
+  <use xlink:href="#dot" x="450" y="454"/><use xlink:href="#dot" x="450" y="584"/><use xlink:href="#dot" x="595" y="668"/>
+</svg>

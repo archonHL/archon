@@ -129,26 +129,28 @@ def _ms(utc: str) -> Fraction:
         raise RecordError('a timestamp needs a date, time and explicit UTC or numeric offset')
     text = utc[:-1] + '+00:00' if utc.endswith(('Z', 'z')) else utc
     try:
-        if datetime.fromisoformat(text).utcoffset() is None:
-            raise ValueError('missing offset')
-        # Use the ordinary parser for syntax and whole seconds, without its fractional rounding.
         date = re.match(r'(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8}|[0-9]{4}-?W[0-9]{2}(?:-?[1-7])?)', text)
         if date is None:
             raise ValueError('invalid date')
         time_at = date.end() + 1  # A dot can separate the date and time; it is not a fraction.
-        if re.search(r'[.,](?![0-9])', text[time_at:]):
-            raise ValueError('empty fraction')
-        offset = re.search(r'[+-][0-9:.,]+$', text)
-        if offset:
-            digits = re.split(r'[.,]', offset[0][1:])[0].replace(':', '')
-            if int(digits[:2]) >= 24 or any(int(digits[i:i + 2]) >= 60 for i in range(2, len(digits), 2)):
-                raise ValueError('invalid offset')
-        whole = datetime.fromisoformat(text[:time_at] + re.sub(r'[.,][0-9]+', '', text[time_at:]))
+        # Python 3.10 accepts only certain fraction lengths. Parse whole seconds with datetime.
+        part = r'([0-9]{2}(?::?[0-9]{2}){0,2})(?:[.,]([0-9]+))?'
+        parts = re.fullmatch(part + '([+-])' + part, text[time_at:])
+        if parts is None:
+            raise ValueError('invalid clock or offset')
+        clock, clock_fraction, sign, offset, offset_fraction = parts.groups()
+        digits = offset.replace(':', '')
+        if (clock_fraction and len(clock.replace(':', '')) != 6) or (offset_fraction and len(digits) != 6):
+            raise ValueError('only seconds can have a fraction')
+        if int(digits[:2]) >= 24 or any(int(digits[i:i + 2]) >= 60 for i in range(2, len(digits), 2)):
+            raise ValueError('invalid offset')
+        whole = datetime.fromisoformat(text[:time_at] + clock + sign + offset)
         delta = whole.replace(tzinfo=None) - datetime(1970, 1, 1) - whole.utcoffset()
-        result = Fraction((delta.days * 86_400 + delta.seconds) * 1000) + Fraction(delta.microseconds, 1000)
-        for fraction in re.finditer(r'[.,]([0-9]+)', text[time_at:]):
-            sign = -1 if offset and time_at + fraction.start() > offset.start() and text[offset.start()] == '+' else 1
-            result += sign * Fraction(Decimal('0.' + fraction[1])) * 1000
+        result = Fraction((delta.days * 86_400 + delta.seconds) * 1000)
+        if clock_fraction:
+            result += Fraction(Decimal('0.' + clock_fraction)) * 1000
+        if offset_fraction:
+            result += (-1 if sign == '+' else 1) * Fraction(Decimal('0.' + offset_fraction)) * 1000
         return result
     except (ValueError, OverflowError) as exc:
         raise RecordError('the timestamp has an invalid date, time or offset') from exc

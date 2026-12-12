@@ -1,8 +1,7 @@
-"""The standard Archon lists a strategy by, and the record that proves it, as small pure functions.
+"""Archon’s evaluation standard and offline verifier.
 
-The Sidak cut for the procedures tried on a store, the probabilistic Sharpe test, the comparison
-with holding at both costs, the forward windows, and the verifier of the record's hash chain. No
-strategy, data or trading code: this is the part anyone can check.
+Recompute the equal-weight benchmark, R1 and the trial-adjusted S2 test. Check a
+research record, its forward windows and the contents of a revealed commitment.
 """
 
 __version__ = '2.0.0'

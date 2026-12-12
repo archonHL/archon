@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="432" viewBox="0 0 900 432" role="img" aria-labelledby="title desc">
+  <title id="title">A forward window has one fixed end</title>
+  <desc id="desc">Register before the next close. Score only after the full window. Complete inputs lead to replay and a withdrawal check. If inputs are still missing after the grace period, the window can end unscored.</desc>
+  <defs>
+    <linearGradient id="tape">
+      <stop stop-color="#378f7f"/><stop offset="1" stop-color="#97fce4"/>
+    </linearGradient>
+    <pattern id="ticks" width="12" height="52" patternUnits="userSpaceOnUse">
+      <path d="M2 0V52" stroke="white" stroke-width="4"/>
+    </pattern>
+    <mask id="strip"><rect width="900" height="432" fill="url(#ticks)"/></mask>
+  </defs>
+  <rect width="900" height="432" rx="16" fill="#042420"/>
+  <g font-family="Inter,Helvetica,Arial,sans-serif" fill="#f6fefd">
+    <g font-size="26">
+      <text x="44" y="59">Write</text><text x="192" y="59" text-anchor="middle">Start</text>
+      <text x="531" y="59" text-anchor="middle">End</text>
+      <text x="825" y="59" text-anchor="end" fill="#d2c2fb">Grace ends</text>
+    </g>
+    <path d="M75 115H192M531 115H825" stroke="#77c8b7" fill="none" stroke-width="3" stroke-dasharray="6 7"/>
+    <rect x="192" y="92" width="336" height="46" mask="url(#strip)" fill="url(#tape)"/>
+    <path d="M192 81V149M531 81V149" stroke="#97fce4" stroke-width="4"/>
+    <circle cx="75" cy="115" r="10" stroke="#97fce4" stroke-width="3" fill="#042420"/>
+    <path d="M825 80V150" stroke="#c9b6ff" stroke-width="4"/>
+    <g font-size="25" text-anchor="middle">
+      <text x="360" y="181" fill="#97fce4">Live prices</text>
+      <text x="681" y="181" fill="#d2c2fb">Missing inputs</text>
+    </g>
+    <g fill="none" stroke-width="2.5">
+      <path d="M531 152V218Q531 236 513 236H269Q250 236 250 255V273M242 265L250 273L258 265" stroke="#97fce4"/>
+      <path d="M825 153V218Q825 236 807 236H686Q667 236 667 255V273M659 265L667 273L675 265" stroke="#c9b6ff" stroke-dasharray="6 4"/>
+    </g>
+    <g text-anchor="middle">
+      <g font-size="30" font-weight="600">
+        <text x="250" y="322" fill="#97fce4">Score the replay</text>
+        <text x="667" y="322" fill="#d2c2fb">Leave unscored</text>
+      </g>
+      <g font-size="24" fill="#c1d9d3">
+        <text x="250" y="365">Check for withdrawal</text>
+        <text x="667" y="365">Record stalled sources</text>
+      </g>
+    </g>
+  </g>
+</svg>
