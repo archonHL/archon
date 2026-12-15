@@ -195,7 +195,8 @@ def base(tmp_path):
             ('register', {'procedure_hash': PROC}, OPENED),
             ('spend', {'store': STORE, 'procedure_hash': PROC}, OPENED),
             ('verdict', verdict_lines(tmp_path, 3), OPENED),
-            ('window-open', {'procedure_hash': PROC, 'venue': STORE, 'start_ms': start, 'end_ms': end}, OPENED)]
+            ('window-open', {'procedure_hash': PROC, 'venue': STORE, 'replay_version': 2,
+                             'start_ms': start, 'end_ms': end}, OPENED)]
 
 
 def closed(tmp_path, *, drawdown=-10.0, demoted=False, verdict_seq=4):
@@ -652,6 +653,27 @@ def test_a_verdict_body_must_match_its_line_and_its_p_value(path, tmp_path):
     assert record.check(found)['verdicts'] == 1  # without the bodies, the line alone
 
 
+@pytest.mark.parametrize('prefix', [b'"daily_book":{"0":99},"daily_book":{', b'"daily_book":{"0":99,'])
+def test_a_rehashed_whole_verdict_cannot_repeat_a_series_or_day(tmp_path, capsys, prefix):
+    lines = base(tmp_path)
+    row = version_2_line(tmp_path, 3)
+    bodies = tmp_path / 'verdicts'
+    whole = (bodies / f'{row["verdict_sha256"]}.json').read_bytes()
+    edited = whole.replace(b'"daily_book": {', prefix, 1)
+    assert edited != whole and json.loads(edited) == json.loads(whole)
+    row['verdict_sha256'] = record.sha256(edited)
+    (bodies / f'{row["verdict_sha256"]}.json').write_bytes(edited)
+    lines[3] = ('verdict', row, OPENED)
+    path = write(tmp_path, lines)
+    found = record.rows(path.read_bytes())
+    assert record.check(found)['verdicts'] == 1
+    with pytest.raises(record.RecordError, match='whole verdict.*unique keys'):
+        record.check(found, bodies)
+    assert main(['verify', str(path)]) == 1
+    said = capsys.readouterr()
+    assert not said.out and 'record 4' in said.err and 'unique keys' in said.err and 'Traceback' not in said.err
+
+
 def test_a_verdict_since_2026_11_21_is_checked_on_its_mix_and_alpha(tmp_path):
     lines = base(tmp_path)[:3]
     found = record.rows(write(tmp_path, [*lines, ('verdict', version_2_line(tmp_path, 3), OPENED)]).read_bytes())
@@ -701,6 +723,44 @@ def test_a_verdict_cannot_contradict_its_recorded_identity(tmp_path, claim, with
         record.check(found, bodies if with_bodies else None)
 
 
+@pytest.mark.parametrize('binding,expected', [
+    ({'replay_version': 1}, 1), ({'replay_version': 2}, 2), ({'standard_version': 1}, 1),
+    ({'standard_version': 1, 'replay_version': 2}, 2),
+])
+def test_a_closed_window_keeps_its_recorded_replay(tmp_path, binding, expected):
+    lines = closed(tmp_path)
+    opening = lines[4][1]
+    del opening['replay_version']
+    opening.update(binding)
+    found = record.rows(write(tmp_path, lines).read_bytes())
+    assert windows.bound(found[4]) == expected
+    assert record.check(found)['windows_closed'] == 1
+
+
+@pytest.mark.parametrize('binding', [
+    {}, {'standard_version': 2}, {'standard_version': True}, {'standard_version': 1.0},
+    {'replay_version': 0}, {'replay_version': 99}, {'replay_version': True}, {'replay_version': 2.0},
+    {'replay_version': '2'}, {'replay_version': None, 'standard_version': 1},
+])
+def test_a_rewritten_chain_cannot_use_an_unsupported_replay(tmp_path, capsys, binding):
+    lines = closed(tmp_path)
+    opening = lines[4][1]
+    del opening['replay_version']
+    opening.update(binding)
+    path = write(tmp_path, lines)
+    assert len(record.rows(path.read_bytes())) == len(lines)
+    assert main(['verify', str(path)]) == 1
+    said = capsys.readouterr()
+    assert not said.out and 'record 5' in said.err and 'window replay' in said.err
+
+
+def test_an_opening_cannot_supply_two_replay_numbers(tmp_path):
+    data = write(tmp_path, base(tmp_path)).read_bytes()
+    edited = data.replace(b'"replay_version":2', b'"replay_version":99,"replay_version":2')
+    with pytest.raises(record.RecordError, match='line 5'):
+        record.rows(edited)
+
+
 @pytest.mark.parametrize('venue', [STORE, 'binance'])
 def test_a_procedure_cannot_open_overlapping_windows_on_any_store(tmp_path, venue):
     lines = base(tmp_path)
@@ -715,7 +775,8 @@ def test_a_procedure_can_open_its_next_window_after_its_previous_close(tmp_path)
     lines = closed(tmp_path)
     when = lines[-1][2] + timedelta(hours=1)
     start, end = windows.opening(int(when.timestamp() * 1000), BAR)
-    lines.append(('window-open', {'procedure_hash': PROC, 'venue': STORE, 'start_ms': start, 'end_ms': end}, when))
+    lines.append(('window-open', {'procedure_hash': PROC, 'venue': STORE, 'replay_version': 2,
+                                  'start_ms': start, 'end_ms': end}, when))
     seen = record.check(record.rows(write(tmp_path, lines).read_bytes()), tmp_path / 'verdicts')
     assert seen['windows_open'] == seen['windows_closed'] == 1
 

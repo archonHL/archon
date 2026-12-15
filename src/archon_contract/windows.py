@@ -21,6 +21,17 @@ RANKED_SERIES = {'long_share': 'bybit_long_share'}
 EXTRAS = ('liquid', 'lag', 'shorts', 'sleeves', 'classes', 'store', 'tranches')
 
 
+def bound(opened: Mapping) -> int:
+    """Only the first replay predates the separate replay number on an opening."""
+    if 'replay_version' in opened:
+        version = opened['replay_version']
+        if type(version) is int and version in (1, 2):
+            return version
+    elif type(opened.get('standard_version')) is int and opened['standard_version'] == 1:
+        return 1
+    raise ValueError('missing or unsupported window replay')
+
+
 def width_ms(interval: str) -> int:
     """The bar widths supported by a registered procedure."""
     return {'1h': DAY_MS // 24, '2h': DAY_MS // 12, '4h': DAY_MS // 6, '1d': DAY_MS}[interval]

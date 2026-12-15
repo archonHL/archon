@@ -47,6 +47,15 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _unique(pairs):
+    found = {}
+    for key, value in pairs:
+        if key in found:
+            raise ValueError('duplicate object key')
+        found[key] = value
+    return found
+
+
 def verify_reveal(commitment: str, salt: bytes, body: bytes) -> None:
     """Check SHA256(salt || canonical JSON object), without asserting who committed it or when it was revealed.
 
@@ -61,14 +70,6 @@ def verify_reveal(commitment: str, salt: bytes, body: bytes) -> None:
     if not isinstance(body, bytes):
         raise RecordError('the revealed body must be UTF-8 JSON bytes')
 
-    def unique(pairs):
-        found = {}
-        for key, value in pairs:
-            if key in found:
-                raise ValueError('duplicate object key')
-            found[key] = value
-        return found
-
     def finite(value):
         number = float(value)
         if not math.isfinite(number):
@@ -76,7 +77,7 @@ def verify_reveal(commitment: str, salt: bytes, body: bytes) -> None:
         return number
 
     try:
-        doc = json.loads(body.decode('utf-8'), object_pairs_hook=unique, parse_float=finite, parse_constant=finite)
+        doc = json.loads(body.decode('utf-8'), object_pairs_hook=_unique, parse_float=finite, parse_constant=finite)
         canonical = json.dumps(doc, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode()
     except (UnicodeError, ValueError, RecursionError):
         raise RecordError('the revealed body must be UTF-8 JSON with unique keys and finite numbers') from None
@@ -94,7 +95,7 @@ def rows(data: bytes) -> list[dict]:
     out, previous = [], None
     for seq, text in enumerate(lines, start=1):
         try:
-            row = json.loads(text)
+            row = json.loads(text, object_pairs_hook=_unique)
         except ValueError:
             raise RecordError(f'line {seq} is not a record') from None
         if (not isinstance(row, dict) or row.get('seq') != seq or row.get('prev_sha256') != previous
@@ -245,7 +246,12 @@ def _verdict(r: Mapping, n: int, bodies: Path | None) -> Mapping:
         whole = (bodies / f'{r["verdict_sha256"]}.json').read_bytes()
     except FileNotFoundError:
         raise RecordError(f'{at}: its whole verdict is missing') from None
-    doc = json.loads(whole)
+    try:
+        doc = json.loads(whole, object_pairs_hook=_unique)
+    except (ValueError, RecursionError):
+        raise RecordError(f'{at}: its whole verdict must be JSON with unique keys') from None
+    if not isinstance(doc, dict):
+        raise RecordError(f'{at}: its whole verdict must be an object')
     if sha256(whole) != r['verdict_sha256'] or {k: v for k, v in doc.items() if k not in SERIES} != r['verdict']:
         raise RecordError(f'{at}: its whole verdict is not the one it recorded')
     if 'procedure' in doc:
@@ -338,6 +344,10 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
         elif kind == 'window-open':
             if r['procedure_hash'] not in registered:
                 raise RecordError(f'{at}: a window on a procedure not registered')
+            try:
+                windows.bound(r)
+            except ValueError as exc:
+                raise RecordError(f'{at}: {exc}') from exc
             if any(w['procedure_hash'] == r['procedure_hash'] for w in opened.values()):
                 raise RecordError(f'{at}: the procedure already has an open window')
             if any(type(r.get(edge)) is not int for edge in ('start_ms', 'end_ms')):

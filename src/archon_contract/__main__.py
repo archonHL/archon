@@ -69,7 +69,8 @@ def demo(save: Path | None = None) -> int:
                  ('verdict', {'store': STORE, 'procedure_hash': proc, 'r1': doc['r1'], 'verdict': doc,
                               'verdict_sha256': record.sha256(whole),
                               's2': {'psr_p': p, 'neff': n, 'cut': standard.sidak(n), 'passes': p < standard.sidak(n)}}),
-                 ('window-open', {'procedure_hash': proc, 'venue': STORE, 'start_ms': start, 'end_ms': end})]
+                 ('window-open', {'procedure_hash': proc, 'venue': STORE, 'replay_version': 2,
+                                  'start_ms': start, 'end_ms': end})]
         for kind, body in lines:
             r = record.append(path, kind, body, written_utc=WHEN)
             print(f'wrote     {r["seq"]} {kind:<11} prev {str(r["prev_sha256"])[:12]}')

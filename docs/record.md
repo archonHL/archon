@@ -54,7 +54,7 @@ Here is a shortened example of a counted attempt.
 | `register` | Before anything runs the strategy | Its hash. A hash registers once |
 | `spend` | Before a counted run | The store and the strategy's hash. Each raises that store's Neff by one |
 | `verdict` | After the run | R1, the S2 p-value with the Neff and cut it was judged at, the figures at both costs, and the sha256 of the whole verdict, whose daily figures are kept beside the record |
-| `window-open` | Before the window's first bar | The strategy, the setting it trades, and the window's first and last bar |
+| `window-open` | Before the window's first bar | The strategy, its setting, the replay version and the first and last bar |
 | `demotion` | When a window withdraws a strategy | The window and why |
 | `window-close` | Once the window has ended | The replay, the hosted run's return, and the verdict it was compared with |
 | `window-unscored` | Once a required data source is still short 14 days after the end | The window, strategy and last observed timestamp of each stalled source |
@@ -63,6 +63,7 @@ Here is a shortened example of a counted attempt.
 ## What `verify` checks
 
 - Every line follows the one before it, numbered in order, and the genesis is line 1.
+  Each JSON object in the record and any supplied full verdict has unique keys.
 - The genesis supplies `prior_groups` as an object of nonnegative integer counts. An empty object
   or a zero count is valid; booleans, fractional values and negative counts are refused.
 - A strategy is counted only once registered, and judged only once counted on that store.
@@ -92,6 +93,9 @@ Here is a shortened example of a counted attempt.
   the standard says it must. A strategy has only one open window at a time, across all stores,
   and a later window starts after its previous scored or unscored outcome was recorded.
   Its withdrawal and close rows must name the procedure in its opening.
+  `windows.bound(opening)` reads the opening's `replay_version` as the integer 1 or 2.
+  When that field is absent, only the original `standard_version` of 1 can select replay 1.
+  The verifier refuses other missing or unsupported replay numbers.
   When the registration supplies its definition, the opening selects a setting from its grid,
   including exactly one registered setting for each nested sleeve, and starts at its interval's
   next close. Registrations containing only a hash cannot supply those two checks.
