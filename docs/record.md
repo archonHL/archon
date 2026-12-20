@@ -51,7 +51,7 @@ Here is a shortened example of a counted attempt.
 | Kind | Written | Holds |
 |---|---|---|
 | `genesis` | First, once | How many strategies were tried on each store before the record opened (`prior_groups`) |
-| `register` | Before anything runs the strategy | Its hash. A hash registers once |
+| `register` | Before the strategy’s first counted test | Its hash. A hash registers once |
 | `spend` | Before a counted run | The store and the strategy's hash. Each raises that store's Neff by one |
 | `verdict` | After the run | R1, the S2 p-value with the Neff and cut it was judged at, the figures at both costs, and the sha256 of the whole verdict, whose daily figures are kept beside the record |
 | `window-open` | Before the window's first bar | The strategy, its setting, the replay version and the first and last bar |

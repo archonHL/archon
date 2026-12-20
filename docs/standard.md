@@ -10,40 +10,46 @@ of attempts determines which [listing tier](#listing) it can earn.
 luck test and its cutoff. [`windows.py`](../src/archon_contract/windows.py) implements
 the timing and withdrawal rules.
 
-## One strategy is one trial
+## What counts as a trial
 
-A strategy is written down and hashed before anything runs it. It names its signal and bar
-width, a grid of up to 100 parameter settings fixed in advance, how each test window's
-setting is picked from the windows before it, how its positions become one book, and the markets
-it may trade. Before a run, the strategy is counted on the store it's tested on (one venue's
-market data), so a run that crashes still counts.
+The desk screens proposals on older data, separate from the days scored in the main test.
+The screen does not count as a trial. Before the main test, the desk registers the strategy’s
+hash and counts one attempt on the market dataset used for that test (the store).
+The attempt still counts if the run fails.
 
-The settings are chosen inside the walk-forward, on earlier prices only, so a grid of many
-settings is still one trial. A strategy that changes in any way is a new strategy, with a new
-hash and a new count.
+The strategy specifies its signal, bar width, position sizing, eligible markets and a grid
+of up to 100 parameter settings. The evaluator chooses among those settings in the
+walk-forward, so the whole grid counts once. Changing the rules gives the strategy a new hash. Testing it
+on another store adds a separate count.
 
 ## The walk-forward
 
 ![Each row represents one more six-month test. Only earlier windows influence the setting used in the next test.](../assets/readme/walk-forward.svg)
 
-- **Markets, as known at the time.** A market joins a window when, at the window's first bar, it
-  has the history the strategy needs, still trades, and has funding on record for every hour it
-  could be held. Flat candles from before a market listed are dropped before anything reads them.
+- **Markets.** Most strategies choose markets at the first bar of each window. Some can
+  add markets later as they build enough trading history. For perpetual contracts, the
+  evaluator drops bars that would require funding before the first recorded settlement.
 - **Windows.** Six-month windows start on 1 January and 1 July (UTC). Every setting is measured
   on every window. The first test window starts at least 365 days after the first
   window, and each test window trades the setting that scored best on all the windows before it.
   A test window is never scored with settings fitted on it.
 - **One curve.** The test windows chain into one curve, and changing settings between windows
   pays to rebuild the whole book.
-- **No look-ahead.** A decision at a close reads prices up to that close and nothing after it.
+- **Gaps in the data.** Replay version 2 can carry the last price across a gap. Some rules
+  also use the next bar to decide whether a market still trades. Adding another day of
+  history can therefore change an earlier simulated position. The verifier checks the
+  [recorded figures](record.md#what-verify-checks). It does not reconstruct the orders.
 
 ## Costs
 
 At the base rate each change of position is charged 5.5 bps a side. The whole
 walk-forward, including the choice of settings, runs again at 8.5 bps.
 Both runs add the surcharge for each market’s cost class, including builder-deployed
-markets. Funding follows the actual settlements. At a positive rate the long pays and
-the short receives.
+markets. At a positive funding rate the long pays and the short receives. The replay uses
+recorded settlements and can group several payments into one interval across a gap.
+For some missing Hyperliquid payments, the replay substitutes that market’s highest recent
+rate. This can favor a short position. The record alone cannot establish that every payment
+was observed.
 
 ## The benchmark
 

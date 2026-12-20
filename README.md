@@ -6,13 +6,14 @@
 # Archon
 
 **Archon researches and trades one portfolio across individual Hyperliquid accounts.**
-Agents propose strategies. The desk registers and counts each attempt before the evaluator
-runs it. Both successes and failures shape the next round of research.
+Agents propose strategies. The desk screens ideas on older data. Before a candidate reaches
+the main test, the desk registers its rules and counts the attempt. Both successes and
+failures shape the next round of research.
 
 [See the desk](https://archon.quest/desk) · [Explore the architecture](docs/architecture.md) ·
 [Run the verifier](#run-the-verifier) · [Read the standard](docs/standard.md)
 
-![Each proposal is hashed and counted. The desk applies R1 and S2, records successes and failures, and learns from both.](assets/readme/desk.svg)
+![The desk applies R1 and S2 to candidates that reach the main test and learns from both successes and failures.](assets/readme/desk.svg)
 
 This is the public **evaluation standard and record verifier**. With Python 3.10+ and
 the standard library, you can follow a proposal from registration to verdict, check the
@@ -80,7 +81,7 @@ basis points per side. Both runs include market-specific charges and funding.
 - **R1 measures the result.** At both costs the strategy must beat cash and an equal mix
   of Bitcoin, the S&P 500 and cash. Its worst fall can be at most 1.5 times the mix’s.
 - **S2 tests the evidence.** How much of the result remains after accounting for cash
-  and market moves? The test for that edge gets stricter with every attempt.
+  and market moves? The test for that edge gets stricter with every counted attempt.
 
 **Proven** requires both tests across all relevant market datasets. **Early** requires
 R1, a positive result at both costs and [additional evidence](docs/standard.md#listing)

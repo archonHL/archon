@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="960" height="324" viewBox="0 0 960 324" role="img" aria-labelledby="title desc">
   <title id="title">How the desk learns</title>
-  <desc id="desc">Proposals pass through the same two tests, R1 and S2. The record keeps successes and failures. Both inform the next set of proposals.</desc>
+  <desc id="desc">The desk applies R1 and S2 to candidates that reach the main test. Successes and failures inform the next set of proposals.</desc>
   <defs>
     <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="10" cy="10" r="1.1" fill="#97fce4" opacity=".16"/>

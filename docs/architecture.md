@@ -10,8 +10,9 @@ sends the engine a target weight for each market and the time of the decision.
 ## What changes between experiments
 
 The desk can change the strategy, the markets it considers or how it combines ideas.
-Each change produces a new hash. The evaluator counts an attempt before running it,
-so even a failed run [tightens the next statistical cutoff](standard.md#the-verdict).
+Each change to the rules produces a new hash. The desk screens proposals on older data.
+It counts each candidate before the main test, so even a failed run
+[tightens the next statistical cutoff](standard.md#the-verdict).
 
 Two strategies can both pass in isolation and still take the same side of the same
 market on the same day. The desk tests the combined holdings, including what it costs
