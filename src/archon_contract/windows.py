@@ -17,7 +17,7 @@ INPUT_GRACE_DAYS = 14
 FORWARD_DAYS = 50
 PARITY_PTS = 2.0
 DAY_MS = 86_400_000
-RANKED_SERIES = {'long_share': ('bybit_long_share',), 'quiet': ('binance_funding',), 'bought': ('binance_funding', 'binance_taker_share'), 'pressure': ('binance_close_place',)}
+RANKED_SERIES = {'long_share': ('bybit_long_share',), 'quiet': ('binance_funding',), 'bought': ('binance_funding', 'binance_taker_share'), 'pressure': ('binance_close_place',), 'crowded': ('bybit_long_share',), 'listed': ('spot_listings',)}
 EXTRAS = ('liquid', 'lag', 'shorts', 'sleeves', 'classes', 'store', 'tranches', 'costs')
 
 
