@@ -17,7 +17,7 @@ INPUT_GRACE_DAYS = 14
 FORWARD_DAYS = 50
 PARITY_PTS = 2.0
 DAY_MS = 86_400_000
-RANKED_SERIES = {'long_share': 'bybit_long_share'}
+RANKED_SERIES = {'long_share': ('bybit_long_share',), 'quiet': ('binance_funding',), 'bought': ('binance_funding', 'binance_taker_share'), 'pressure': ('binance_close_place',)}
 EXTRAS = ('liquid', 'lag', 'shorts', 'sleeves', 'classes', 'store', 'tranches')
 
 
@@ -69,8 +69,8 @@ def sources(procedure: Mapping, cell: Mapping) -> set[str]:
         names.add(own['series'])
     if 'cohort' in names:
         raise ValueError('cohort denotes a copy construction, not a feed series')
-    if procedure['family'] == 'ranked' and own['by'] in RANKED_SERIES:
-        names.add(RANKED_SERIES[own['by']])
+    if procedure['family'] == 'ranked':
+        names.update(RANKED_SERIES.get(own['by'], ()))
     if procedure['construction']['kind'] == 'copy':
         names.add('cohort')
     sleeves = procedure.get('sleeves', ())
