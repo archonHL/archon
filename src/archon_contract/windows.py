@@ -18,7 +18,7 @@ FORWARD_DAYS = 50
 PARITY_PTS = 2.0
 DAY_MS = 86_400_000
 RANKED_SERIES = {'long_share': ('bybit_long_share',), 'quiet': ('binance_funding',), 'bought': ('binance_funding', 'binance_taker_share'), 'pressure': ('binance_close_place',)}
-EXTRAS = ('liquid', 'lag', 'shorts', 'sleeves', 'classes', 'store', 'tranches')
+EXTRAS = ('liquid', 'lag', 'shorts', 'sleeves', 'classes', 'store', 'tranches', 'costs')
 
 
 def bound(opened: Mapping) -> int:
