@@ -131,10 +131,7 @@ book and costs as the test. If a required signal or cohort capture still falls s
 14 days after the last close, the trial can end without a score. The record names
 each stalled source and its last observation. The strategy can enter another trial.
 
-A window can withdraw a strategy, never list one. Either of these conditions triggers a
-permanent withdrawal.
-
-- A hosted run of the same window strays from the replay by more than 2 points of
-  return after its funding is priced on the replay venue.
-- The window falls deeper than the strategy fell over its whole walk-forward at
-  8.5 bps.
+A window can withdraw a strategy, never list one. It withdraws a strategy for good when the
+window falls deeper than the strategy fell over its whole walk-forward at 8.5 bps.
+A hosted run of the same window is recorded beside the replay, its funding priced on the replay
+venue, and withdraws nothing.

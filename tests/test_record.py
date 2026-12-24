@@ -1012,18 +1012,18 @@ def test_scored_window_figures_reject_invalid_supplied_hosted_returns(tmp_path, 
     assert said.out == '' and field in said.err and 'Traceback' not in said.err
 
 
-@pytest.mark.parametrize('hosted,withdrawn', [
-    ({}, False), ({'testnet_return_pct': None}, False),
-    ({'testnet_return_pct': 5}, False), ({'testnet_return_pct': 5.0001}, True),
-    ({'testnet_return_pct': 1}, False), ({'testnet_return_pct': 0.9999}, True),
-    ({'testnet_return_pct': 900, 'parity_return_pct': None}, False),
-    ({'testnet_return_pct': 900, 'parity_return_pct': 3}, False),
-])
-def test_scored_window_figures_preserve_parity_absence_precedence_and_exact_boundary(tmp_path, hosted, withdrawn):
-    lines = closed(tmp_path, demoted=withdrawn)
+@pytest.mark.parametrize('hosted', [{}, {'testnet_return_pct': None}, {'testnet_return_pct': 900},
+                                    {'testnet_return_pct': -90, 'parity_return_pct': -90}])
+def test_scored_window_figures_withdraw_on_no_hosted_return(tmp_path, hosted):
+    lines = closed(tmp_path)
     lines[-1][1].pop('testnet_return_pct')
     lines[-1][1].update(hosted)
     assert record.check(record.rows(write(tmp_path, lines).read_bytes()))['windows_closed'] == 1
+    (tmp_path / 'withdrawn').mkdir()
+    lines = closed(tmp_path / 'withdrawn', demoted=True)
+    lines[-1][1].update(hosted)
+    with pytest.raises(record.RecordError, match='withdrawal does not follow'):
+        record.check(record.rows(write(tmp_path / 'withdrawn', lines).read_bytes()))
 
 
 @pytest.mark.parametrize('zero', [0, 0.0])
