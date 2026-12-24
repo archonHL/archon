@@ -1,26 +1,24 @@
-"""Forward windows: a strategy traded on live Hyperliquid prices for ``FORWARD_DAYS`` from its next close.
+"""Forward windows: a strategy trades live Hyperliquid prices for ``FORWARD_DAYS`` days from its next close.
 
-A window can withdraw a strategy; it never lists one, since a window this
-short cannot tell skill from luck. It is written into the record before its first bar exists,
-never shortened, re-dated or scored early, and scored once after it ends by replaying the strategy
-on the window's closed prices. The strategy is withdrawn when the window falls
-deeper than the strategy's verdict fell over its whole walk-forward at ``STRESS_FEE_BPS``.
+A window is written into the record before its first bar exists. It is never shortened, re-dated or scored early,
+and is scored once after it ends by replaying the strategy on the window's closed prices. A window can withdraw
+a strategy but never lists one, because it is too short to tell skill from luck. It withdraws the strategy when the
+window falls further than the strategy's verdict ever did at ``STRESS_FEE_BPS``.
 """
 from __future__ import annotations
 
 from typing import Mapping
 
-from archon_contract.standard import STRESS_FEE_BPS
+from archon_judge.standard import STRESS_FEE_BPS
 
 INPUT_GRACE_DAYS = 14
 FORWARD_DAYS = 50
 DAY_MS = 86_400_000
-RANKED_SERIES = {'long_share': ('bybit_long_share',), 'quiet': ('binance_funding',), 'bought': ('binance_funding', 'binance_taker_share'), 'pressure': ('binance_close_place',), 'crowded': ('bybit_long_share',), 'listed': ('spot_listings',), 'earnings': ('us_earnings',)}
 EXTRAS = ('liquid', 'lag', 'shorts', 'sleeves', 'classes', 'store', 'tranches', 'costs')
 
 
 def bound(opened: Mapping) -> int:
-    """Only the first replay predates the separate replay number on an opening."""
+    """The replay number an opening is held to. Openings from before the field existed are replay 1."""
     if 'replay_version' in opened:
         version = opened['replay_version']
         if type(version) is int and version in (1, 2):
@@ -31,12 +29,12 @@ def bound(opened: Mapping) -> int:
 
 
 def width_ms(interval: str) -> int:
-    """The bar widths supported by a registered procedure."""
+    """The length of one price bar, for each interval a strategy can register."""
     return {'1h': DAY_MS // 24, '2h': DAY_MS // 12, '4h': DAY_MS // 6, '1d': DAY_MS}[interval]
 
 
 def check_cell(procedure: Mapping, cell: Mapping) -> None:
-    """Match registered values and nested sleeves, without validating each private parameter's type."""
+    """Check that an opening uses one of the registered settings, and one for each part of a combined strategy."""
     def same(a, b):
         if isinstance(a, Mapping) and isinstance(b, Mapping):
             return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
@@ -58,30 +56,8 @@ def check_cell(procedure: Mapping, cell: Mapping) -> None:
             check_cell(sleeve['procedure'], chosen[sleeve['name']])
 
 
-def sources(procedure: Mapping, cell: Mapping) -> set[str]:
-    """The feed gates, chosen family cell, stated book and cohort used by this trial, including each pinned sleeve."""
-    check_cell(procedure, cell)
-    own = {k: v for k, v in cell.items() if k != 'sleeves'}
-    names = {gate['series'] for gate in procedure.get('gates', ()) if gate['kind'] in ('signal', 'market')}
-    if procedure['family'] == 'positioning':
-        names.add(own['series'])
-    if 'cohort' in names:
-        raise ValueError('cohort denotes a copy construction, not a feed series')
-    if procedure['family'] == 'ranked':
-        names.update(RANKED_SERIES.get(own['by'], ()))
-    if procedure['family'] == 'stated':
-        names.add(procedure['construction']['book'])
-    if procedure['construction']['kind'] == 'copy':
-        names.add('cohort')
-    sleeves = procedure.get('sleeves', ())
-    chosen = cell.get('sleeves', {})
-    for sleeve in sleeves:
-        names.update(sources(sleeve['procedure'], chosen[sleeve['name']]))
-    return names
-
-
 def opening(now_ms: int, bar_ms: int) -> tuple[int, int]:
-    """A window opened at ``now_ms``: from the first bar close strictly after it, for ``FORWARD_DAYS``."""
+    """The start and end of a window opened at ``now_ms``: the next bar close, then ``FORWARD_DAYS`` days."""
     start = (now_ms // bar_ms + 1) * bar_ms
     return start, start + FORWARD_DAYS * DAY_MS
 

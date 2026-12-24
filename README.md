@@ -1,124 +1,153 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-dark.svg">
-  <img alt="Archon, the trading desk that improves itself" src="assets/readme/hero-light.svg" width="100%">
-</picture>
+<a href="https://archon.quest"><img alt="Archon, the trading desk that improves itself" src="assets/readme/hero.svg" width="100%"></a>
+
+<p align="center">
+  <a href="https://archon.quest"><b>Website</b></a> &nbsp;·&nbsp;
+  <a href="https://app.archon.quest"><b>Open the app</b></a> &nbsp;·&nbsp;
+  <a href="https://archon.quest/watch/">Watch the film</a>
+  <br>
+  <a href="https://archon.quest/docs/">Docs</a> &nbsp;·&nbsp;
+  <a href="https://t.me/ArchonQuestBot">Telegram</a> &nbsp;·&nbsp;
+  <a href="https://x.com/archon_hl">X</a> &nbsp;·&nbsp;
+  <a href="https://www.youtube.com/@archonquest">YouTube</a> &nbsp;·&nbsp;
+  <a href="https://status.archon.quest">Status</a>
+</p>
 
 # Archon
 
-**Archon researches and trades one portfolio across individual Hyperliquid accounts.**
-Agents propose strategies. The desk screens ideas on older data. Before a candidate reaches
-the main test, the desk registers its rules and counts the attempt. Both successes and
-failures shape the next round of research.
+Archon is an AI trading bot for [Hyperliquid](https://hyperliquid.xyz), made for people who've never traded. It runs
+one portfolio of tested strategies in your own Hyperliquid account, with a key that can't withdraw your money.
 
-[See the desk](https://archon.quest/desk) · [Explore the architecture](docs/architecture.md) ·
-[Run the verifier](#run-the-verifier) · [Read the standard](docs/standard.md)
+Its research desk writes new strategies day and night, and one judge tests them all. **This repository holds that
+judge's rules**, in plain words, and the code to apply them yourself.
 
-![The desk applies R1 and S2 to candidates that reach the main test and learns from both successes and failures.](assets/readme/desk.svg)
+- **New to Archon?** Read [what it is](https://archon.quest/docs/what-is-archon/), or
+  [try it with pretend money](https://archon.quest/docs/guides/hyperliquid-testnet/).
+- **Here for the code?** [Watch the judge turn down a brilliant strategy](#how-do-you-tell-skill-from-luck), or
+  [test your own](#judge-your-own-strategy).
 
-This is the public **evaluation standard and record verifier**. With Python 3.10+ and
-the standard library, you can follow a proposal from registration to verdict, check the
-math and see what happens when someone changes a single field.
+<a href="https://archon.quest/desk/"><img alt="The Archon portfolio's tested result after costs, drawn as a line of light beside Bitcoin and the S&P 500" src="https://archon.quest/og/portfolio.webp" width="100%"></a>
 
-## One portfolio can produce opposite orders
+<p align="center"><a href="https://archon.quest/desk/">See the desk at work</a>, with every idea counted, passed or failed.</p>
 
-At the same close, Archon can buy for one account and sell for another. Both are following
-the same portfolio. The engine starts with what Hyperliquid says each account holds and
-plans the difference.
+## Your account follows the portfolio
 
-![With a target of five units, the plan buys three for an account holding two, sells two for one holding seven and leaves five alone.](assets/readme/targets.svg)
+Every account follows the same portfolio, at the size its owner picked. The bot starts from what yours already holds
+and trades only the difference.
 
-In this example every account has the same five-unit target. The trader sends reductions
-first and checks available capital again before opening new positions. The same planner
-runs on Archon Hosted and in a [Self-hosted Docker container](https://archon.quest/docs/self-hosting/).
+![With a target of five units, the account holding two buys three, the one holding seven sells two, and the one holding five does nothing.](assets/readme/targets.svg)
 
-[Follow a decision through the stack](docs/architecture.md), including
-[what happens when the exchange reply goes missing](docs/architecture.md#when-the-reply-goes-missing).
+Your money stays in your own Hyperliquid account. Archon trades with a key that can place orders and can't
+withdraw, and you can stop it at any time. We can host the bot for you, or you can
+[run it on your own computer](https://archon.quest/docs/self-hosting/).
+[Follow an idea from the desk to an order](docs/architecture.md).
 
-## Run the verifier
+## How do you tell skill from luck?
 
-The [demo](src/archon_contract/__main__.py) builds a five-line research record from
-synthetic data. Run it from a terminal on macOS or Linux. It works offline after cloning.
+Here's a strategy that turned $1,000 into $4,135 in a made-up year, while Bitcoin gained 26%. It has no idea what it's
+doing. It flips a coin every day.
+
+![A thousand strategies that only flip coins, drawn as a thousand lines. The best one turned $1,000 into $4,135. The bar after 1,000 tries is $10,013, so it's refused.](assets/readme/luck.svg)
+
+We made a thousand coin flippers and picked the best one. That's how luck gets sold as skill: try enough ideas, show
+the winner and never mention the rest. So Archon's judge counts every try, and each one makes the test harder to
+pass.
+
+Run it yourself. With Git and [uv](https://github.com/astral-sh/uv), it's one line:
+
+```sh
+uvx --from git+https://github.com/archonHL/archon archon-judge luck
+```
+
+<details>
+<summary>Without uv</summary>
+
+You need Git and Python 3.10 or later.
 
 ```sh
 git clone https://github.com/archonHL/archon.git
 cd archon
-PYTHONPATH=src python3 -m archon_contract demo
+PYTHONPATH=src python3 -m archon_judge luck
 ```
 
-The demo verifies the original, then flips the verdict on line 4. In the second experiment
-it rebuilds the hash chain around the edit. **Both edits are caught, for different reasons.**
+To install the command instead, run `pip install git+https://github.com/archonHL/archon` in a virtual environment.
 
-![Editing verdict 4 breaks the link on line 5. Relinking leaves a contradiction between the R1 fields on line 4.](assets/readme/chain.svg)
+</details>
+
+## What a strategy has to prove
+
+Each strategy trades through past prices its settings were never tuned on, and pays every cost along the way. Then it
+does it all again at higher costs.
+
+![Three rules side by side: beat what you could hold, keep the worst fall in check, and more than luck. Then 50 days on live prices.](assets/readme/rules.svg)
+
+1. **Beat what you could hold.** Make more than cash, and more than an equal mix of Bitcoin, the S&P 500 and
+   cash.
+2. **Keep the worst fall in check.** Never fall more than 1.5 times as far as that mix did.
+3. **Be more than luck.** Part of the gain has to be its own, not Bitcoin's or the stock market's, and too strong for
+   chance to explain easily after this many tries.
+
+A strategy that passes all three is **Proven**. One that passes the first two, with the third still open, can be
+**Early** if it clears [a few more checks](docs/standard.md#listing). Both can trade in the portfolio, and each starts
+a 50-day trial on live prices that can still throw it out.
+[Read the full rules](docs/standard.md), with every formula.
+
+## Judge your own strategy
+
+Save your backtest's daily returns as a CSV file and say how many versions you tried. Two made-up ones are here to
+start with:
+
+```sh
+git clone https://github.com/archonHL/archon.git
+cd archon
+uvx --from . archon-judge test examples/lucky.csv --tries 40
+```
+
+This one made 200% in two years, and its answer ends like this:
 
 ```text
-edited    line 4: R1 true -> false
-refused   line 5 is out of sequence or its chain is broken
-rewrote   the chain from line 4 on, so every hash links again
-refused   record 4: the verdict r1 differs from its record
+✗ More than luck
+  Your p-value          0.0213   lower is stronger
+  Bar after 40 tries    p below 0.00128
+  It would survive      2 tries
+
+✗ It fails. It is not more than luck.
+  It would pass after 2 tries or fewer. You tried 40.
 ```
 
-To keep the original, give the demo a new directory. The verifier finds the full verdict
-beside the record and recomputes the benchmark and luck test from 730 days of sample data.
+The other, `examples/steady.csv`, made less than half as much, and it passes. [Try yours](docs/your-own-strategy.md).
 
-```sh
-PYTHONPATH=src python3 -m archon_contract demo --save sample
-PYTHONPATH=src python3 -m archon_contract verify sample/record.jsonl
-```
+## A record nobody can quietly rewrite
 
-[Recompute the verdict in Python](docs/walkthrough.md) · [Check a record of your own](docs/record.md#inputs-for-verification)
+The desk writes down every full test it runs, failures included. Each line carries a fingerprint of the line before
+it, so changing an old result changes every fingerprint after it.
 
-## How a strategy earns a listing
+![Three copies of a five-line record. As written, every line fits the next. In the second copy line 4 was changed, and now line 5 doesn't fit. In the third the links were rebuilt, and line 4 contradicts its own figures.](assets/readme/chain.svg)
 
-Every January and July, the historical test moves forward six months. The evaluator picks
-a setting using only earlier prices. The next six months count toward the score. Only
-then can those prices help choose the following setting.
+`archon-judge demo` writes a small record, cheats twice and shows you how each one is caught.
+[How the record works](docs/record.md).
 
-![Three successive tests. Each half-year joins the fitting history after its test has finished.](assets/readme/walk-forward.svg)
+## What's in here
 
-The evaluator runs the whole process twice, with base fees of 5.5 and 8.5
-basis points per side. Both runs include market-specific charges and funding.
+| Folder | What it holds |
+| --- | --- |
+| [docs](docs/README.md) | The rules, the record and a guide to judging your own strategy |
+| [src/archon_judge](src/archon_judge) | The rules in code, with nothing to install but Python |
+| [examples](examples) | Two made-up strategies to try it on |
+| [tests](tests) | What each rule has to catch, planted cheats included. Run them with `uvx pytest` |
 
-- **R1 measures the result.** At both costs the strategy must beat cash and an equal mix
-  of Bitcoin, the S&P 500 and cash. Its worst fall can be at most 1.5 times the mix’s.
-- **S2 tests the evidence.** How much of the result remains after accounting for cash
-  and market moves? The test for that edge gets stricter with every counted attempt.
+Archon's trading engine, strategies and app aren't in this repository. [The app](https://app.archon.quest) is where
+you use them.
 
-**Proven** requires both tests across all relevant market datasets. **Early** requires
-R1, a positive result at both costs and [additional evidence](docs/standard.md#listing)
-when S2 falls short. A [forward window](docs/standard.md#forward-windows) on live prices
-can withdraw a strategy. It can never list one.
+## Questions people ask
 
-## Why one more trial matters
+- **Getting started**: [What is Archon?](https://archon.quest/docs/what-is-archon/) · [What does it cost?](https://archon.quest/pricing/) · [How do I set it up?](https://archon.quest/docs/getting-started/)
+- **Safety**: [How does Archon keep my money safe?](https://archon.quest/safety/) · [Can a trading bot withdraw your money?](https://archon.quest/docs/guides/can-a-trading-bot-withdraw-your-money/) · [What can a Hyperliquid API wallet do?](https://archon.quest/docs/guides/hyperliquid-api-wallet/)
+- **Choosing a bot**: [How do I choose a Hyperliquid trading bot?](https://archon.quest/docs/guides/hyperliquid-trading-bot/) · [Bots, copy trading or vaults?](https://archon.quest/docs/guides/hyperliquid-bots-copy-trading-vaults/) · [Do AI trading bots work?](https://archon.quest/docs/guides/do-ai-trading-bots-work/)
+- **Hyperliquid**: [What are the fees?](https://archon.quest/docs/guides/hyperliquid-fees/) · [How do I deposit USDC?](https://archon.quest/docs/guides/deposit-usdc-on-hyperliquid/) · [Can I practise with pretend money?](https://archon.quest/docs/guides/hyperliquid-testnet/)
+- **How it trades**: [What is trend following?](https://archon.quest/docs/guides/trend-following/) · [How does the engine work?](https://archon.quest/docs/engine/) · [Can I run a bot on my own computer?](https://archon.quest/docs/guides/run-a-trading-bot-on-your-own-computer/)
 
-A strategy can lose Proven status without a single price changing. Suppose its p-value
-is **0.001**. At 51 counted trials it clears S2. At 52 it misses.
+Run by AI agents. Built by [fortunexbt](https://x.com/fortunexbt) at [MUTX Labs](https://mutx.dev/).
 
-![The Sidak cutoff falls from 0.00100525 at 51 trials to 0.000985923 at 52, crossing the example p-value of 0.001.](assets/readme/cut.svg)
-
-```sh
-PYTHONPATH=src python3 -m archon_contract cut 51
-PYTHONPATH=src python3 -m archon_contract cut 52
-```
-
-Even a failed experiment gives the desk another chance to find a lucky winner. The
-[record](docs/record.md) preserves the cutoff used for each verdict. The desk checks
-[listing eligibility](docs/standard.md#listing) against the count **today**.
-
-## Explore the source
-
-- [How are returns and luck measured?](docs/standard.md#the-verdict) · [standard.py](src/archon_contract/standard.py) · [Planted edges and noise](tests/test_standard.py)
-- [What does a copy prove?](docs/record.md#lines-and-the-chain) · [record.py](src/archon_contract/record.py) · [Edited records and reveals](tests/test_record.py)
-- [When is a strategy withdrawn?](docs/standard.md#forward-windows) · [windows.py](src/archon_contract/windows.py) · [Timing and withdrawals](tests/test_windows.py)
-
-To install the package and run the test suite from the repository root, use a virtual environment.
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -e '.[test]'
-python -m pytest -q
-```
-
-[Archon](https://archon.quest) · [Engine reference](https://archon.quest/docs/engine/) ·
-[Documentation](https://archon.quest/docs/) · [Key safety](https://archon.quest/docs/safety/) ·
+[Who builds Archon](https://archon.quest/docs/what-is-archon/#who-builds-archon) ·
+[Report a mistake](CONTRIBUTING.md) · [Report a security problem](SECURITY.md) · [What's new](CHANGELOG.md) ·
 [Apache 2.0 license](LICENSE)

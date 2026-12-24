@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from archon_contract import standard
+from archon_judge import standard
 
 
 def level(ret, dd, hold_ret, hold_dd):
@@ -124,3 +124,15 @@ def test_noise_has_alpha_about_as_often_as_the_cut_allows():
         spx = [rng.gauss(0, 0.01) for _ in range(365)]
         hits += standard.alpha_p([0.7 * b + 0.3 * x + rng.gauss(0, 0.01) for b, x in zip(btc, spx)], [btc, spx]) < 0.05
     assert 8 <= hits <= 34
+
+
+def test_judging_many_books_at_once_gives_alpha_p_to_the_last_bit():
+    rng = random.Random(9)
+    factors = [[rng.gauss(0, 0.03) for _ in range(300)], [rng.gauss(0, 0.01) for _ in range(300)]]
+    test = standard._alpha_test(factors, 300)
+    for drift in (-0.002, 0.0, 0.001, 0.004):
+        book = [drift + 0.5 * b + rng.gauss(0, 0.01) for b in factors[0]]
+        assert test(book) == standard.alpha_p(book, factors)
+    assert test([0.001] * 300) == standard.alpha_p([0.001] * 300, factors) == 1.0
+    flat = [factors[0], [0.0] * 300]
+    assert standard._alpha_test(flat, 300)(factors[0]) == standard.alpha_p(factors[0], flat) == 1.0

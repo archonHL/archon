@@ -3,15 +3,36 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "archon-contract"
-version = "2.0.0"
-description = "The standard Archon lists a strategy by, and the verifier of its hash-chained record, as pure functions."
+name = "archon-judge"
+version = "3.0.0"
+description = "Find out whether a trading strategy is more than luck. The rules Archon tests strategies by, in code."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 dependencies = []
+keywords = ["trading", "backtesting", "overfitting", "multiple testing", "bitcoin", "hyperliquid"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.scripts]
+archon-judge = "archon_judge.__main__:main"
 
 [project.urls]
+Homepage = "https://archon.quest"
+Documentation = "https://archon.quest/docs/"
 Repository = "https://github.com/archonHL/archon"
 
 [project.optional-dependencies]
@@ -22,3 +43,4 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]

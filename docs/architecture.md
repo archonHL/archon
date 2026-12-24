@@ -1,101 +1,116 @@
-# From research to an order
+# From an idea to an order
 
-[Archon](../README.md) · [Evaluation standard](standard.md) · [Record format](record.md) · [Python walkthrough](walkthrough.md)
+[Archon](../README.md) · [All pages](README.md) · Back to: [The rules every strategy is judged by](standard.md)
 
-The desk tests years of prices to choose a portfolio. At each close, the portfolio
-sends the engine a target weight for each market and the time of the decision.
+This page follows one trading idea from the moment it's written to the orders it causes in your account.
+You'll see who decides what, why two accounts can get opposite orders at the same moment, and what happens
+when the exchange's reply never arrives.
 
-![The desk produces a portfolio and a record. The offline verifier checks the record. The planner combines portfolio weights and account state, then the trader sends orders to Hyperliquid.](../assets/readme/system.svg)
+## The journey of one idea
 
-## What changes between experiments
+1. **AI writes it.** The desk has AI models, Claude and GPT, write strategies: what to trade, when and how
+   much. The settings are fixed before any test.
+2. **It gets a quick screen.** The desk turns away repeats and ideas that can't be tested. The rest run on
+   older prices first, which the full test won't score.
+3. **It's written down and counted.** Before the full test, the strategy goes into
+   [the record](record.md) with its fingerprint, and the count of tries goes up by one. That happens even if
+   the test then fails.
+4. **The judge scores it.** It has to beat what you could hold and keep its worst fall in check. If it also
+   [shows more than luck](standard.md#more-than-luck), it's Proven. If it clears a lighter luck test and a few
+   more checks, it's [Early](standard.md#listing).
+5. **It goes on trial.** Proven and Early strategies are listed, and trade live prices with simulated money for
+   50 days. A fall deeper than in its whole test throws it out for good.
+6. **It can join the portfolio.** Two good strategies can still make the same bet on the same day. So the desk
+   tests the whole combination, with the cost of moving from one day's holdings to the next. The combination
+   has to be listed in its own right, as Proven or Early. Its trial on new days starts before accounts follow it.
+7. **Accounts trade it.** At each close, the end of a fixed period such as four hours, every account gets the
+   orders that move it toward the portfolio.
 
-The desk can change the strategy, the markets it considers or how it combines ideas.
-Each change to the rules produces a new hash. The desk screens proposals on older data.
-It counts each candidate before the main test, so even a failed run
-[tightens the next statistical cutoff](standard.md#the-verdict).
+Every result, good or bad, goes back to the desk before the next idea is written.
 
-Two strategies can both pass in isolation and still take the same side of the same
-market on the same day. The desk tests the combined holdings, including what it costs
-to move from one day’s portfolio to the next. The combination must qualify and start its live trial before it
-can [become the Archon portfolio](https://archon.quest/docs/engine/#the-archon-portfolio).
+![The research desk tests ideas, and the public judge checks its record. What passes goes into the portfolio, which says what to hold. The planner works out what to change, the trader places the orders and Hyperliquid fills them. The next check starts from what your account really holds.](../assets/readme/system.svg)
 
-A portfolio change gets a `flagship` entry in the [research record](record.md#kinds).
-The verifier checks that the new entry names a registered strategy and correctly identifies
-the one it replaces. The earlier strategy’s history stays available.
+## One close, three accounts
 
-## One close, three plans
+Three accounts have $1,000 each and use the portfolio's own size. A market closes at $100, and the portfolio
+wants half of each account in it.
+That's a target of five units for everyone.
 
-Suppose three accounts each have 1,000 units of capital. A market closes at 100 and
-the portfolio assigns it half the capital. The target is five units of that market.
+![With a target of five units, the account holding two buys three, the one holding seven sells two, and the one holding five does nothing.](../assets/readme/targets.svg)
 
-![At a target of five units, the planner adds three to a holding of two, trims two from seven and leaves five alone.](../assets/readme/targets.svg)
+| Account | It holds | The plan |
+| --- | --- | --- |
+| First | 2 units, worth $200 | Buy 3 units, $300 |
+| Second | 7 units, worth $700 | Sell 2 units, $200 |
+| Third | 5 units, worth $500 | Nothing |
 
-The first account gets an entry budget of 300. The second gets a reduce-only sale
-of two units. The third needs no order. An entry specifies how much to spend, while
-a reduction specifies how much of an existing position to close.
+The portfolio is the same for all three. The orders are different because the engine starts from what each
+account holds, and trades only the difference.
 
-The planner is a pure Python function. Its caller supplies the decision, the account
-snapshot and the saved state. That separation lets us run a close again with any one
-input changed.
+The part that works this out is called the **planner**. It only does sums and sends nothing. It takes the
+decision, the account, its settings and what was saved last time, and gives back a list of orders. The same
+inputs always give the same orders. So any close can be run again later with one thing changed:
 
-| Change one input | How the plan changes |
+| Change this | And the plan changes like this |
 | --- | --- |
-| An earlier order filled in part | Only the remainder is still due. |
-| The account paused new entries | Exits still run. |
-| The owner withdrew funds | The stored peak moves down by the withdrawal, keeping that transfer out of the halt calculation. |
+| An earlier order was only partly filled | Only the missing part is still to buy |
+| You paused new trades | It still sells what it should, and opens nothing new |
+| You took money out | Every target shrinks with the balance |
+| A market has no fresh price | What you hold there stays as it is |
 
-The trader sends reductions first. Before a new entry it reads the account again.
-A planned sale frees no room by itself. Even an acknowledged fill has to appear in
-the account read before its proceeds can support the next order.
-[Order handling](https://archon.quest/docs/engine/#orders) covers price limits,
-post-only entries and immediate-or-cancel orders.
+A second part, the **trader**, sends the orders. Everything that closes or trims a position goes first. Then it
+reads the account again before it opens anything. Money from a sale counts only once Hyperliquid shows the
+sale in the account.
 
-## When the reply goes missing
+[How the engine works](https://archon.quest/docs/engine/) on the site covers sizes, limits and order types.
 
-Two exits travel in one request. The connection drops before the response arrives.
-One timeout now hides two potentially different results.
+## <a id="when-the-reply-goes-missing"></a>When the reply never arrives
 
-![The trader saves two order IDs before sending. A lookup confirms A. B is unseen until after a restart. Its later fill prevents a second send.](../assets/readme/recovery.svg)
+The trader sends two orders in one request, and the connection drops. Did both go through? One? Neither?
+Sending them again could buy twice. Not sending them could leave the job half done.
 
-This example combines two cases from the execution tests. Each attempt has its own ID,
-saved before sending. A lookup finds that A filled. Hyperliquid has no record of B yet.
-The original request could still arrive, so B stays pending. After a restart the trader
-recovers its ID. A later lookup finds the fill and the trader drops the retry.
+![Orders A and B are sent and both replies are lost. The trader looks them up. A was filled, and there's no sign of B yet. After a restart it looks B up again and finds that it was filled too. Each order was sent once.](../assets/readme/recovery.svg)
 
-- **An unseen order can still arrive.** The trader lets the request expire and checks
-  again before it treats an unseen attempt as unsent. If the lookup itself fails,
-  the attempt stays unresolved.
-- **A cancelled order can have traded.** If the order started at five units and the
-  exchange cancelled the last two, the trader counts three executed units. The next
-  plan starts from the exchange’s positions.
+1. **Every order gets its own ID, saved before it's sent.** Whatever happens next, the trader knows what to ask
+   about.
+2. **It asks about each one.** Hyperliquid says A was filled. It hasn't seen B.
+3. **It doesn't assume B is lost.** B might still be on its way. Each order carries a time after which
+   Hyperliquid refuses it, so the trader waits until then and asks again before it counts B as never sent.
+4. **A restart changes nothing.** The ID is on disk. The trader reads it, asks again and finds that B was
+   filled. Nothing is sent twice.
 
-The [restart guide](https://archon.quest/docs/engine/#restarts) describes the separate
-state for unfinished entries, unanswered requests and the halt. The private execution log
-records what the bot observed. It never authorizes a retry.
+Two more cases look simple and aren't:
 
-## How we check the implementation
+- **The question itself can fail.** Then the order stays open in the trader's notes, and nothing is sent in its
+  place until there's an answer.
+- **A cancelled order can have traded.** If an order for five units was cancelled with two left, three were
+  bought. The trader counts the three.
 
-**Compare every close.** We run a simulated account and the research portfolio over the
-same sequence of candles. At each close we compare the markets traded, each position’s
-weight and the account value. A test that checked only the ending balance could miss a
-trade in the wrong market. One regression test deliberately fills available places in
-alphabetical order and checks that this diverges from the strategy’s ranking.
+## How the engine is tested
 
-**Move prices between closes.** After all entries fill, the test moves prices up and
-down and asks the planner for another check. With the same decision and no unfinished
-entries, the planner must leave the account alone. These comparisons isolate sizing
-and timing. We test [fees and funding](standard.md#costs) separately.
+- **Against the research, at every close.** A simulated account trades saved prices through the real
+  planner. After each close it has to trade the same markets, hold the same share of each and be worth the
+  same as the strategy the judge scored, to one part in a billion.
+- **Between closes, by moving prices.** The test pushes every market up or down by 5% and asks for a plan. With
+  every order filled and no new decision, the plan has to be empty.
+- **By breaking it on purpose.** One test fills the portfolio in alphabetical order instead of the strategy's
+  own. The results have to come out different, which shows the comparison would notice.
+- **Twice over, for the judge.** The desk's judge and the one in this repository are separate programs. Both get
+  the same daily returns and have to agree on the mix, the bar and the p-value.
 
-**Compute the verdict twice.** The desk uses Python and NumPy. The public verifier uses
-the Python standard library. We feed both implementations the same daily series and
-compare the benchmark, the statistical cutoff and the p-value. The public
-[statistics tests](../tests/test_standard.py) include both a planted edge and pure noise.
+[Costs](standard.md#costs) are left out of the first comparison and tested on their own.
 
-## Where the code runs
+## Where it all runs
 
-| Component | Implementation |
-| --- | --- |
-| Research | Python and NumPy evaluate historical windows and assemble the portfolio. Each event adds a line to the SHA-256 chain. |
-| Account | A FastAPI service exposes the portfolio decision and account controls. Hosted and [Self-hosted](https://archon.quest/docs/self-hosting/) run the same planner and trader. The Self-hosted Docker container signs locally. |
-| Exchange | The trader uses the Hyperliquid Python SDK to sign orders. The next check reads positions from the exchange. |
-| Verification | [`archon_contract`](../src/archon_contract/) reads JSON Lines and full verdicts offline. [Run it on a saved example](walkthrough.md). |
+This repository holds the judge's rules and the record checker, in
+[`archon_judge`](../src/archon_judge/). They need nothing but Python. The rest of Archon runs elsewhere:
+
+- **The research desk** runs on Archon's servers, in Python and NumPy.
+- **The planner and the trader** are Python too, and sign orders with Hyperliquid's own SDK. Hosted bots run
+  them on Archon's servers. [Self-hosted](https://archon.quest/docs/self-hosting/) bots run the same code in
+  Docker on your computer and sign there, so the key never leaves your machine.
+- **The app** is a FastAPI service.
+- **Your money and positions** are at Hyperliquid, in your own account.
+
+You've reached the last page. Go back to [the start](../README.md), or
+[judge a strategy of your own](your-own-strategy.md).

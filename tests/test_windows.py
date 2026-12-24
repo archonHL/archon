@@ -1,4 +1,4 @@
-from archon_contract import standard, windows
+from archon_judge import standard, windows
 
 HOUR = 3_600_000
 

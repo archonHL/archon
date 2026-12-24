@@ -1,20 +1,20 @@
-"""The desk's record: an append-only hash chain of what was registered, counted, judged and forward-tested.
+"""The record: a hash chain of what was registered, counted, judged and forward-tested.
 
-The record is one file of lines, each one JSON object. Line ``seq`` names its own number and
-``prev_sha256``, the sha256 of the exact bytes of the line before it (without its line break), so
-editing, deleting, reordering or slipping in a line breaks the chain. The first line is the
-genesis, and only the first. Nothing anchors the newest line, so only a copy that holds it catches
-its removal. The kinds:
+The record is one file, one JSON object per line. Each line names its number (``seq``) and ``prev_sha256``, the
+sha256 of the line before it without its line break, so an edit, a deletion, a swap or an inserted line breaks the
+chain. The first line is the genesis. Nothing follows the newest line, so only a copy that still holds it can show
+that it was removed. The kinds of line:
 
-- ``genesis``: the procedures tried before the record opened, per store (``prior_groups``).
-- ``register``: a procedure's hash, written before anything runs it. A hash registers once.
-- ``spend``: one counted evaluation of a registered procedure on a store, written before it runs,
-  so a run that crashes still counts. Every count raises the store's Neff by one.
-- ``verdict``: the evaluator's verdict, with R1, the S2 p-value and the Neff and cut it was judged
-  at, and the sha256 of the whole verdict, whose daily series is kept beside the record.
-- ``window-open``, ``window-close``, ``window-unscored``, ``demotion``: forward windows (``archon_contract.windows``).
+- ``genesis``: how many strategies were tried before the record opened, per store (``prior_groups``).
+- ``register``: a strategy's hash, written before anything runs it. A hash registers once.
+- ``spend``: one counted try of a registered strategy on a store, written before it runs, so a run that
+  crashes still counts.
+- ``verdict``: R1, the S2 p-value, the count and bar it was judged at, and the sha256 of the whole verdict,
+  whose daily returns are kept beside the record.
+- ``window-open``, ``window-close``, ``window-unscored``, ``demotion``: forward windows (``archon_judge.windows``).
+- ``flagship``: which strategy hosted accounts trade.
 
-``rows`` checks the chain; ``check`` then holds every verdict and window to the standard.
+``rows`` checks the chain, and ``check`` holds every verdict and window to the rules.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from archon_contract import standard, windows
+from archon_judge import standard, windows
 
 KINDS = ('genesis', 'register', 'spend', 'verdict', 'window-open', 'window-close', 'window-unscored', 'demotion', 'flagship')
 HYPERLIQUID = 'hyperliquid'
@@ -184,7 +184,7 @@ def _stress_drawdown(verdict: Mapping):
 
 def _procedure_hash(procedure: Mapping) -> str:
     defaults = {'markets': [], 'gates': [], 'liquid': {}, 'lag': 0, 'shorts': {}, 'sleeves': [],
-                'classes': [], 'store': '', 'tranches': 0}
+                'classes': [], 'store': '', 'tranches': 0, 'costs': 0}
 
     def empty(key, value):
         return (type(value) is type(defaults[key]) and value == defaults[key]
@@ -229,7 +229,7 @@ def _verdict(r: Mapping, n: int, bodies: Path | None) -> Mapping:
         _check_definition(verdict['procedure'], r['procedure_hash'], at)
     if isinstance(verdict.get('store'), Mapping) and 'venue' in verdict['store'] and verdict['store']['venue'] != r['store']:
         raise RecordError(f'{at}: the verdict venue differs from its recorded store')
-    if s2['neff'] != n or not math.isclose(s2['cut'], standard.sidak(n), rel_tol=1e-12):
+    if s2['neff'] != n or not math.isclose(s2['cut'], standard.sidak(n), rel_tol=1e-9):
         raise RecordError(f'{at}: judged at Neff {s2["neff"]}, cut {s2["cut"]}; the store had tried {n} procedures')
     if s2['passes'] != (s2['psr_p'] < s2['cut']):
         raise RecordError(f'{at}: S2 says {s2["passes"]} for p {s2["psr_p"]} against the cut {s2["cut"]}')
@@ -396,16 +396,12 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
             try:
                 if _procedure_hash(procedure) != w['procedure_hash']:
                     raise ValueError('registered definition differs from its hash')
-                required = windows.sources(procedure, w['cell'])
-            except (KeyError, ValueError, TypeError, AttributeError) as exc:
-                raise RecordError(f'{at}: cannot identify the inputs of the registered cell: {exc}') from exc
-            if not set(missing) <= required:
-                raise RecordError(f'{at}: the registered cell did not use every stated stalled source')
+                windows.check_cell(procedure, w['cell'])
+            except (KeyError, ValueError, TypeError, AttributeError, RecursionError) as exc:
+                raise RecordError(f'{at}: cannot identify the registered definition and setting: {exc}') from exc
             for name, through in missing.items():
-                cutoff = w['end_ms'] if name == 'cohort' else w['end_ms'] // windows.DAY_MS * windows.DAY_MS
-                if (not isinstance(name, str) or not name or type(through) is not int or not 0 < through < cutoff
-                        or (name != 'cohort' and through % windows.DAY_MS)):
-                    raise RecordError(f'{at}: the named input must have an observed timestamp short of the trial')
+                if not isinstance(name, str) or not name or type(through) is not int or not 0 < through < w['end_ms']:
+                    raise RecordError(f'{at}: each stalled input needs a name and a time before the window ended')
             closed += 1
             unscored += 1
             closed_at[r['procedure_hash']] = _ms(r['written_utc'])

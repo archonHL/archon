@@ -1,35 +1,31 @@
-# Recompute a verdict
+# Recompute a verdict by hand
 
-[Archon](../README.md) · [Architecture](architecture.md) · [Evaluation standard](standard.md) · [Record format](record.md)
+[Archon](../README.md) · [All pages](README.md) · Next: [From an idea to an order](architecture.md)
 
-Start with synthetic data from the [demo](../src/archon_contract/__main__.py). By the end
-you’ll have checked a hash link, reconstructed the trial count and recomputed the benchmark and
-luck test from daily returns.
+Take a small record apart in Python. You'll check a link in the chain, count the tries, and work out the
+mix and the luck test from daily returns, one function at a time. After each step you compare your answer
+with what the record says. The data is made up and everything runs offline.
 
-## Save the inputs
+## 1. Get a record
 
-From the repository root, use Python 3.10 or later. If you already saved `sample/`
-in the [quickstart](../README.md#run-the-verifier), go straight to `verify`.
+You need Python 3.10 or later and a copy of this repository. From its top folder:
 
 ```sh
-PYTHONPATH=src python3 -m archon_contract demo --save sample
-PYTHONPATH=src python3 -m archon_contract verify sample/record.jsonl
+PYTHONPATH=src python3 -m archon_judge demo --save sample
 ```
 
-The first command keeps the original files and runs the two edits on temporary copies.
-It refuses to overwrite an existing directory. The second command reads the saved record
-and automatically finds the adjacent `verdicts/` directory.
+This writes a small record to `sample/record.jsonl` and the full verdict behind it to `sample/verdicts/`.
+It also shows two attempts to tamper with a copy, and why each is refused.
 
-![The record supplies links and reported decisions. The verdict hash identifies the file containing the daily series for the benchmark and S2.](../assets/readme/evidence.svg)
+![One line of the record holds a verdict's fingerprint. The fingerprint matches one file of daily figures. Work the verdict out again from that file and you get the same result.](../assets/readme/evidence.svg)
 
-## Read the five lines
+## 2. Read its five lines
 
-Start a Python session with `PYTHONPATH=src python3`. Run the following blocks in order
-in that session.
+Start Python with `PYTHONPATH=src python3` and paste each block below, in order.
 
 ```python
 from pathlib import Path
-from archon_contract import record, standard, windows
+from archon_judge import record, standard, windows
 
 root = Path("sample")
 data = (root / "record.jsonl").read_bytes()
@@ -38,16 +34,16 @@ genesis, registration, spend, result, opening = rows
 print([(r["seq"], r["kind"]) for r in rows])
 ```
 
-| Line | Event | What to look for |
+| Line | Kind | What it says |
 | --- | --- | --- |
-| 1 | `genesis` | Two earlier attempts on the Hyperliquid store |
-| 2 | `register` | The hash identifying this strategy |
-| 3 | `spend` | One more counted attempt |
-| 4 | `verdict` | R1, the S2 p-value and cutoff, and the full verdict’s hash |
-| 5 | `window-open` | The start and end of the forward window |
+| 1 | `genesis` | Two strategies were tried before this record began |
+| 2 | `register` | A strategy was written down, with its fingerprint |
+| 3 | `spend` | One more try was counted |
+| 4 | `verdict` | The strategy was judged, against a bar for three tries |
+| 5 | `window-open` | Its live trial got a start and an end |
 
-Try one link by hand. Hash line 4 exactly as stored, without its terminating newline.
-Line 5 must name that digest. Reformatting the JSON before hashing would change the bytes.
+Now check a link yourself. Hash line 4 exactly as it is in the file, without its line break. Line 5 has to
+name that hash.
 
 ```python
 lines = data.split(b"\n")
@@ -56,11 +52,13 @@ assert registration["procedure_hash"] == spend["procedure_hash"] == result["proc
 assert opening["end_ms"] - opening["start_ms"] == windows.FORWARD_DAYS * windows.DAY_MS
 ```
 
-## Reconstruct the cutoff
+Nothing printed means everything held. The last two lines check that lines 2, 3 and 4 are about the same
+strategy, and that the trial has the right length.
 
-For this sample, the two earlier attempts and one new `spend` give a count of three.
-The real [counting rule](standard.md#the-verdict) pools three Hyperliquid stores.
-The verifier applies that rule as each verdict appears.
+## 3. Work out the bar
+
+Two earlier tries and one new one make three. [The bar](standard.md#more-than-luck) for three tries is a
+p-value just under 0.017.
 
 ```python
 summary = record.check(rows)
@@ -71,13 +69,13 @@ assert cut == result["s2"]["cut"]
 print(count, round(cut, 6))
 ```
 
-You should see `3 0.016952`. In a longer record, `summary` reports the **final** counts.
-A later attempt can change the current cutoff without changing this line.
+You should see `3 0.016952`. In a longer record, `summary` holds today's counts, and each verdict keeps the
+count it was judged at.
 
-## Recompute the benchmark and S2
+## 4. Work out the mix and the luck test
 
-The full verdict adds three series of daily log returns. The keys are day numbers written
-as strings. Sort them numerically so day 10 follows day 9.
+The full verdict holds three lists of daily log returns: the strategy's, Bitcoin's and the S&P 500's. The
+days are numbers written as text, so sort them as numbers.
 
 ```python
 import json
@@ -102,24 +100,27 @@ assert standard.r1(body["levels"], mix) == result["r1"]
 print(record.check(rows, root / "verdicts"))
 ```
 
-The final call checks one verdict and one open window. The demo supplies constructed
-figures for the two cost levels. R1 compares those figures with the benchmark.
-The daily series let you independently calculate the benchmark and S2.
-Replaying individual trades would require the original market data and strategy.
+The mix, the p-value and both decisions match the record. The last line runs the full check, which finds one
+verdict and one open trial.
 
-## Try a different input
+One thing is taken on trust: that the daily returns are what the strategy really made at each cost. To check that
+you'd trade it again, which takes the market data and the strategy itself.
 
-Run these commands from the shell. The first uses a record copy on its own. The second
-supplies the full verdicts explicitly. Look for `each S2 recomputed from its daily series`
-in the second result.
+## 5. Take the evidence away
+
+Copy the record without its full verdict and check it again, back in your shell.
 
 ```sh
 mkdir sample/chain-only
 cp sample/record.jsonl sample/chain-only/
-PYTHONPATH=src python3 -m archon_contract verify sample/chain-only/record.jsonl
-PYTHONPATH=src python3 -m archon_contract verify sample/chain-only/record.jsonl --bodies sample/verdicts
+PYTHONPATH=src python3 -m archon_judge verify sample/chain-only/record.jsonl
+PYTHONPATH=src python3 -m archon_judge verify sample/chain-only/record.jsonl \
+  --bodies sample/verdicts
 ```
 
-If a verdict directory is supplied but a referenced file is missing, verification fails.
-For a record from another source, see [input requirements](record.md#inputs-for-verification)
-and [how to compare a chain head](record.md#lines-and-the-chain).
+Both pass. Only the second one works out the luck test again, and it says so. If you point `--bodies` at a
+folder with a verdict missing, the check fails.
+
+[What a copy proves](record.md#what-a-copy-proves) lists what each kind of check can tell you.
+
+Next: [from an idea to an order](architecture.md), the rest of what Archon does.

@@ -1,137 +1,361 @@
-# The standard
+# The rules every strategy is judged by
 
-[Archon](../README.md) · [Architecture](architecture.md) · [Record format](record.md) · [Python walkthrough](walkthrough.md)
+[Archon](../README.md) · [All pages](README.md) · Next: [Judge your own strategy](your-own-strategy.md)
 
-A candidate has to beat cash and an equal mix of Bitcoin, the S&P 500 and cash at two
-cost levels. How much evidence remains after accounting for market moves and the number
-of attempts determines which [listing tier](#listing) it can earn.
+Archon's desk writes trading strategies day and night, and one judge tests them all. These are the
+judge's rules. The first part tells you what a strategy has to prove. After that, each rule has its
+own short section with the exact definition, the formula and the reason it's there.
 
-[`standard.py`](../src/archon_contract/standard.py) implements the benchmark, R1, the
-luck test and its cutoff. [`windows.py`](../src/archon_contract/windows.py) implements
-the timing and withdrawal rules.
+![The three rules side by side. A strategy has to make more than a mix of Bitcoin, the S&P 500 and cash, keep its worst fall within a limit set by that mix, and show a gain too steady to be luck.](../assets/readme/rules.svg)
 
-## What counts as a trial
+## The rules in plain words
 
-The desk screens proposals on older data, separate from the days scored in the main test.
-The screen does not count as a trial. Before the main test, the desk registers the strategy’s
-hash and counts one attempt on the market dataset used for that test (the store).
-The attempt still counts if the run fails.
+Each strategy trades through past prices it was never tuned on, and pays every cost along the way.
+To pass, it has to do three things.
 
-The strategy specifies its signal, bar width, position sizing, eligible markets and a grid
-of up to 100 parameter settings. The evaluator chooses among those settings in the
-walk-forward, so the whole grid counts once. Changing the rules gives the strategy a new hash. Testing it
-on another store adds a separate count.
+1. **Beat what you could hold.** It has to make more than an equal mix of Bitcoin, the S&P 500 and
+   cash. Anyone can hold that mix without a bot. It also has to make more than cash alone.
+2. **Keep the worst fall in check.** Its deepest fall from a high can be at most 1.5 times
+   as deep as the mix's.
+3. **Show more than luck.** Try enough strategies and one of them will look brilliant by chance. So
+   the more the desk tries, the harder this rule gets.
 
-## The walk-forward
+A strategy that passes all three is **Proven**. One that passes the first two, with the third still open,
+can be [**Early**](#listing) if it clears a few more checks. Either way it then trades live prices with
+simulated money for 50 days. That trial can throw a strategy out. It can't let one in.
 
-![Each row represents one more six-month test. Only earlier windows influence the setting used in the next test.](../assets/readme/walk-forward.svg)
+The code and the record use short names. **R1** is the first two rules together, and **S2** is the
+third.
 
-- **Markets.** Most strategies choose markets at the first bar of each window. Some can
-  add markets later as they build enough trading history. For perpetual contracts, the
-  evaluator drops bars that would require funding before the first recorded settlement.
-- **Windows.** Six-month windows start on 1 January and 1 July (UTC). Every setting is measured
-  on every window. The first test window starts at least 365 days after the first
-  window, and each test window trades the setting that scored best on all the windows before it.
-  A test window is never scored with settings fitted on it.
-- **One curve.** The test windows chain into one curve, and changing settings between windows
-  pays to rebuild the whole book.
-- **Gaps in the data.** Replay version 2 can carry the last price across a gap. Some rules
-  also use the next bar to decide whether a market still trades. Adding another day of
-  history can therefore change an earlier simulated position. The verifier checks the
-  [recorded figures](record.md#what-verify-checks). It does not reconstruct the orders.
+## <a id="the-verdict"></a>Beat what you could hold
+
+**The mix** is a third each in Bitcoin, the S&P 500 and cash that earns 4% a year. It
+goes back to equal thirds every day, starts when the strategy's test starts and pays no costs.
+
+The strategy pays all of its own [costs](#costs). At both cost levels it has to return more than the
+mix, and more than cash over the same days. Coming out level isn't enough.
+
+**Why it's there.** You could hold the mix yourself. A strategy that makes less has added nothing.
+
+<details>
+<summary>The mix, exactly</summary>
+
+The mix is worth 1 at the start. Each day it grows by the average of its three parts:
+
+```math
+V_d = V_{d-1} \cdot \frac{e^{b_d} + e^{x_d} + e^{c}}{3}
+```
+
+Here $`b_d`$ and $`x_d`$ are the day's log returns of Bitcoin and the S&P 500, and $`c`$ is one day of
+cash, `ln(1 + 4/100) / 365.25`.
+
+- Bitcoin's price is its close at each UTC midnight, from the same market data as the strategy.
+- The S&P 500's price is the close of each trading day, counted from the UTC midnight after it. It
+  holds still over weekends and holidays.
+- If the market data has no Bitcoin price there is no mix, and the strategy fails R1 and S2. If an
+  S&P 500 close is late, the desk waits for it before it judges.
+
+Each verdict also reports Bitcoin, the S&P 500 and cash on their own, and what holding an equal
+amount of every market in the data would have made. Those figures are there to read. They don't
+decide anything.
+
+In the code: [`standard.mix`](../src/archon_judge/standard.py) and
+[`standard.r1`](../src/archon_judge/standard.py).
+
+</details>
+
+## Keep the worst fall in check
+
+**The worst fall** (drawdown) is the furthest the account ever dropped from its best value, as a
+percentage. If the mix's worst fall was 20%, the strategy's can be 1.5 times that and no
+deeper, at both cost levels.
+
+**Why it's there.** A strategy can make more just by betting bigger. In a good year that looks like
+skill. The limit on the fall gives it away.
+
+<details>
+<summary>The worst fall, exactly</summary>
+
+```math
+D = \min_t \left( \frac{V_t}{\max_{s \le t} V_s} - 1 \right)
+```
+
+$`D`$ is zero or negative. The strategy passes when `D_strategy >= 1.5 * D_mix`, so a fall of
+exactly the limit still passes. The strategy's value is read at every close it trades on, the mix's
+once a day.
+
+In the code: [`standard.drawdown_pct`](../src/archon_judge/standard.py).
+
+</details>
+
+## More than luck
+
+Flip a thousand coins ten times each and expect one of them to land heads every time. That coin isn't
+special. A desk that tests thousands of strategies has the same problem, so this rule asks two
+questions.
+
+**How much of the gain is the strategy's own?** When Bitcoin or the stock market goes up, a strategy
+that leans the same way goes up with it. The test takes out cash and everything those two moves
+explain. What's left is called alpha.
+
+**Could that leftover be chance?** The p-value answers this. It's how often a strategy with no edge
+would show a leftover at least this strong. Small is good, and it has to be below a bar.
+
+![A thousand strategies that only flip coins. The best of them looks brilliant, and it still falls short of the bar for a thousand tries.](../assets/readme/luck.svg)
+
+**The bar moves.** Test one strategy with no edge and it has a 5% chance of getting under
+0.05. Test a hundred and about 5 will. So the bar gets harder to clear with every try the
+desk makes, because the p-value it asks for gets smaller:
+
+| Tries so far | The p-value has to be below |
+| ---: | :--- |
+| 1 | 0.05 |
+| 10 | 0.00512 |
+| 100 | 0.000513 |
+| 1,000 | 0.0000513 |
+
+A strategy can lose its place without a single price changing. A p-value of 0.001 passes at 51 tries
+and fails at 52.
+
+![Four steps that rise with the number of tries. A strategy with a p-value of 0.001 clears the step at 51 tries, where it needs less than 0.00100525. It runs into the step at 52, where it needs less than 0.000985923.](../assets/readme/cut.svg)
+
+Ask for the bar yourself with `archon-judge cut 51`. To watch it turn down a thousand coin flippers,
+run `archon-judge luck`. ([How to run the commands](README.md#run-the-commands).)
+
+**Why it's there.** Without it, a desk could find a "winner" just by testing for long enough.
+
+<details>
+<summary>The luck test, exactly</summary>
+
+The strategy's daily log return $`r_d`$ runs from UTC midnight to UTC midnight, at the lower of the two
+[cost levels](#costs). Take a day of cash $`c`$ off every series, then fit by ordinary least squares:
+
+```math
+r_d - c = \alpha + \beta_B (b_d - c) + \beta_S (x_d - c) + \varepsilon_d
+```
+
+The p-value is one-sided:
+
+```math
+p = 1 - \Phi\left( \frac{\hat\alpha}{\mathrm{SE}} \right)
+```
+
+- The error $`\mathrm{SE}`$ is the larger of two: the ordinary one, and the Newey-West one with Bartlett weights
+  over `floor(4 * (n/100)^(2/9))` lags, where $`n`$ is the number of days. Streaky returns can widen the
+  error and never narrow it.
+- $`\Phi`$ is the normal distribution.
+- With fewer than five days, or a series that never moves, the p-value is 1.
+- Log returns give a mix that's set back to fixed shares a small gain of its own. `archon-judge test`
+  [runs the test on simple returns too](your-own-strategy.md#use-it-from-python), so a plain mix can't pass
+  as skill.
+
+S2 passes when $`p`$ is below the Sidak cut for $`N`$ tries:
+
+```math
+\mathrm{cut} = 1 - (1 - 0.05)^{1/N}
+```
+
+$`N`$ is the number of [tries](#what-counts-as-a-try) on the strategy's market data, which the code
+calls a *store*. For a fixed number of independent tries with exact p-values, the cut holds the chance
+that luck alone passes S2 for any strategy on that store to 5%. A p-value equal to the cut
+fails.
+
+In the code: [`standard.alpha_p`](../src/archon_judge/standard.py) and
+[`standard.sidak`](../src/archon_judge/standard.py).
+
+</details>
+
+## What counts as a try
+
+The luck test only works if every try is counted, the bad ones above all.
+
+- **It's counted before it runs.** The desk writes the strategy down and adds one to the count, then
+  starts the test. A test that crashes still counts.
+- **Any change is a new strategy.** The written-down strategy gets a fingerprint. Change anything in it
+  and the fingerprint changes, so it has to be written down and counted again.
+- **Its settings count once, together.** A strategy can bring up to 100 parameter settings,
+  fixed in advance. The test picks among them using earlier prices only, so the whole list is one try.
+- **Each set of market data has its own count.** Testing the same strategy on a second set adds a try
+  there. Hyperliquid's three sets share one count, so moving between them doesn't buy an easier bar.
+- **Tries from before the record count too.** The record's first line says how many there were.
+- **The first screen doesn't count.** Ideas are screened on older prices before the full test, and those
+  days aren't scored again.
+
+As new days of prices arrive, the desk can judge the same strategy again. That isn't a new try, because
+nothing in the strategy has changed. The latest verdict replaces the one before it, whether it's better or
+worse.
+
+<details>
+<summary>Hyperliquid's three sets</summary>
+
+| Store | What's in it |
+| --- | --- |
+| `hyperliquid` | Hyperliquid's own perpetual markets |
+| `hyperliquid-all` | The same, plus the markets other companies run on Hyperliquid (HIP-3) |
+| `hyperliquid-spot` | Spot markets, for research |
+
+$`N`$ for any of the three is the sum of their earlier tries and every try counted on any of them.
+
+</details>
+
+## Prices it never saw
+
+A strategy can always be tuned to fit the past. So its settings are scored only on prices that came after
+the ones they were tuned on. This is called a walk-forward.
+
+![Three rounds of the test, each half a year later than the last. Every round chooses its settings from all the earlier prices and is scored on the next six months.](../assets/readme/walk-forward.svg)
+
+1. History is cut into six-month windows that start on 1 January and 1 July, UTC.
+2. The first scored window starts at least 365 days after the first window begins.
+3. Each scored window trades the settings that did best on all the windows before it.
+4. The scored windows are joined into one curve. That curve is what the rules above judge.
+
+Changing settings between two windows isn't free: the test pays to sell everything and buy it again.
+
+**Why it's there.** Settings picked with hindsight always look good. Here, no window helps choose the
+settings it's scored on.
+
+<details>
+<summary>Markets that come and go, and gaps in the data</summary>
+
+- Most strategies choose their markets at the first close of each window. Some can add markets later,
+  once those have enough history.
+- A perpetual market joins only from its first recorded funding payment.
+- When a price is missing, the test can carry the last one across the gap. Some strategies also look at
+  the next close to decide whether a market still trades. So adding another day of history can change an
+  earlier simulated position.
+- `verify` checks [the figures in a record](record.md#what-verify-checks). It doesn't trade the strategy
+  again.
+
+</details>
 
 ## Costs
 
-At the base rate each change of position is charged 5.5 bps a side. The whole
-walk-forward, including the choice of settings, runs again at 8.5 bps.
-Both runs add the surcharge for each market’s cost class, including builder-deployed
-markets. At a positive funding rate the long pays and the short receives. The replay uses
-recorded settlements and can group several payments into one interval across a gap.
-For some missing Hyperliquid payments, the replay substitutes that market’s highest recent
-rate. This can favor a short position. The record alone cannot establish that every payment
-was observed.
+Every change of position is charged 5.5 bps a side. One bp is 0.01%, so buying and later
+selling costs twice that. Then the whole test runs again at 8.5 bps, choice of settings
+included. A strategy has to pass R1 both times.
 
-## The benchmark
+Holding a position has a cost too. On perpetual markets the two sides pay each other **funding**, and
+the test charges it as it was paid. When the rate is positive, a bet on a rise pays and a bet on a fall
+receives.
 
-The benchmark is what a person could hold instead: an equal mix of Bitcoin, the S&P 500 and cash
-at 4% a year, rebalanced every day, bought at the first test bar with no costs.
-Bitcoin is its close at each UTC midnight in the same store; the S&P 500 is its close each trading
-day, counted from the UTC midnight after it, and holding over weekends and holidays. Bitcoin, the
-S&P 500 and cash alone are reported beside it, and so is holding an equal-weight basket of the
-store's markets, which verdicts before 2026-11-21 were judged against.
+**Why it's there.** Many ideas work only until the fees are charged. The second run is for the days
+when real orders get worse prices than the test assumed.
 
-## The verdict
+<details>
+<summary>Costlier markets and missing payments</summary>
 
-- **R1, beat what you could hold.** At both costs the curve makes more than the mix and more than
-  cash, and its worst fall is no deeper than 1.5 times the mix's. Level with the mix
-  isn't beating it.
-- **S2, more than luck.** The strategy's daily log return (UTC midnight to midnight, at the base
-  cost) less cash's is regressed on Bitcoin's and the S&P 500's over the same days less cash's.
-  The intercept is its alpha: what it made beyond cash and beyond what their own moves explain. Its
-  one-sided p-value uses the larger of the Newey-West error (Bartlett weights,
-  `floor(4 * (n/100)^(2/9))` lags) and the ordinary one, and must fall below the Sidak cut
-  `1 - (1 - 0.05)^(1/Neff)`,
-  where Neff counts every strategy tried on that store: the ones tried before the record opened
-  and every one counted since, whether or not it reached a verdict. For a fixed number of
-  independent trials with no edge and uniformly distributed p-values, the cut holds the chance that
-  luck alone passes S2 for any strategy on that store to 5%. The cutoff tightens with every count.
-  Hyperliquid's crypto store, its store including builder-deployed markets and its spot research
-  share one Neff: their prior counts and every evaluation on any of them. Moving a strategy
-  between these stores cannot give it a looser luck-test bar. Other stores retain separate counts.
-  Without Bitcoin and the S&P 500 on every tested day there is no mix and no alpha, so the verdict
-  fails both. Verdicts judged before 2026-11-21 held R1 against holding the store's markets and
-  tested the probabilistic Sharpe of the daily log return over holding instead (`psr_p`), and the
-  record keeps them as they were.
-- **Verdict pass** exactly when R1 and S2 both pass. The listing tiers below distinguish this
-  result from an Early listing.
+- Some markets cost more to trade, such as the ones other companies run on Hyperliquid. They pay an
+  extra charge on top, at both levels.
+- For strategies written down since 23 December 2026, that charge follows each market's own exchange fee and
+  adds an allowance for its spread, larger where less is traded. Earlier ones pay one flat extra charge. A
+  strategy keeps the charges it was written down with.
+- After a gap in the data, one step of the test can include several funding payments.
+- When an hourly payment on Hyperliquid was never made, the test charges the market's highest recent
+  rate in its place. That can help a bet on a fall.
 
-Every verdict also reports, without judging on them, the share of test windows that beat their
-hold on both counts, the median window's edge, and the mean edge without the two best windows.
+</details>
 
-![An example p-value of 0.001 clears S2 at 51 attempts and misses at 52.](../assets/readme/cut.svg)
+## <a id="listing"></a>Proven and Early
 
-For this example, run `python -m archon_contract cut 51` and `python -m archon_contract cut 52`
-with the package installed. The comparison is strict. A p-value equal to the cutoff fails S2.
+A strategy can be listed in one of two tiers. If it was tested on several sets of market
+data, it has to qualify on every one of them.
 
-## Listing
+**Proven** means every verdict passes R1 and S2, with the count of tries as it stands today.
 
-A strategy is listed from its verdict on the markets Hyperliquid trades. That verdict and its
-latest verdict on every other store it was tested on must meet the applicable tier's requirements
-under the current standard:
+**Early** is for a strategy that passes R1 while S2 still falls short. It has to clear all of this on
+every verdict:
 
-- **Proven.** Every verdict passes R1 and S2, each at its store's Neff today.
-- **Early.** Every verdict passes R1 and made money at both costs, but S2 is not met on at least
-  one store. Each also
-  needs at least 548 tested days, at least 8 independent bets, an
-  annual return of at least 10% at the higher cost, and a luck-test p-value
-  below 0.05. No closed forward window may have fallen as far as holding did over the
-  same days.
+- It made money at both cost levels.
+- It has at least 548 tested days.
+- It has at least 8 independent bets, so a lucky month or two can't carry it.
+- It made an annual return of at least 10% at the higher cost.
+- Its luck test gives a p-value below 0.05.
 
-Independent bets measure how broadly returns are spread across consecutive 30-day blocks,
-rather than being carried by a few blocks. The Early floor does not replace S2's across-trial
-luck control: an Early strategy has not earned Proven status.
+It also can't have fallen as far as holding its markets did, in any finished live trial.
 
-A failure of R1 on any store withholds the strategy. A forward-window demotion withdraws it
-from both tiers. As later counts tighten S2, a Proven strategy can fall to Early if it still
-qualifies. Entries rank Proven first, then by annual excess Sharpe, then by drawdown advantage
-at the higher cost; near-duplicates list once. A strategy is offered for Hosted only while its
-tested span, replayed on the market data it trades on, still makes money and beats holding on
-return and worst fall.
+A strategy moves between the tiers as the count of tries grows. If it fails R1 anywhere, it isn't
+listed. Nothing keeps the list full: when no strategy qualifies, it's empty.
 
-Nothing keeps the catalogue full. When no strategy passes, nothing is listed.
+<details>
+<summary>Independent bets, ranking and what Hosted offers</summary>
 
-## Forward windows
+**Independent bets.** Add up the daily log returns in blocks of 30 days, $`B_1`$ to $`B_k`$:
 
-![Register before the first close. After the fixed end, score the replay or wait for missing inputs. A window still missing inputs after the grace period can end unscored.](../assets/readme/window.svg)
+```math
+\mathrm{bets} = \frac{\left( \sum_i |B_i| \right)^2}{\sum_i B_i^2}
+```
 
-A 50-day forward window trades one setting of a strategy on live Hyperliquid
-prices from the next close after it's written. It's never shortened, re-dated or scored early. Once
-it ends, it's scored once, by replaying the strategy on the window's closed prices with the same
-book and costs as the test. If a required signal or cohort capture still falls short
-14 days after the last close, the trial can end without a score. The record names
-each stalled source and its last observation. The strategy can enter another trial.
+If every block matters equally this is the number of blocks. If one block carries the result, it's
+close to 1.
 
-A window can withdraw a strategy, never list one. It withdraws a strategy for good when the
-window falls deeper than the strategy fell over its whole walk-forward at 8.5 bps.
-A hosted run of the same window is recorded beside the replay, its funding priced on the replay
-venue, and withdraws nothing.
+**Annual return.** The total return at the higher cost, compounded to a year of 365.25 days.
+
+**Ranking.** Proven comes first. Within a tier, strategies rank by the annual Sharpe ratio of their
+daily return over holding their markets, then by how much shallower they fell than holding at the higher
+cost. When two strategies move almost alike, only the better one is listed.
+
+**Hosted.** Archon Hosted offers a listed strategy only while its tested days, run again on the markets
+Hosted trades, still make money and beat holding on both return and worst fall.
+
+**Reported, never judged.** Each verdict also gives the share of windows that beat holding on both
+return and worst fall, the median window's lead, and the average lead without the two best windows.
+
+</details>
+
+## <a id="forward-windows"></a>50 days on live prices
+
+Past prices are known to everyone. Tomorrow's aren't. So a strategy also goes on trial in a
+50-day forward window, trading one fixed setting on live Hyperliquid prices with simulated
+money.
+
+![A trial is written down first, runs for 50 days on live prices and gets one score at the end. Missing data gets 14 days to arrive. The trial can remove a strategy that falls further than it did in its tests, and it can never add one.](../assets/readme/window.svg)
+
+- **The dates are fixed first.** The trial is written into the record before its first price exists. It's
+  never shortened, moved or scored early.
+- **It's scored once.** After the last day, the strategy runs over the trial's prices with the same costs
+  as the test.
+- **It can only throw a strategy out.** If the strategy falls deeper in the trial than in its whole test at
+  8.5 bps, it's withdrawn for good.
+- **Missing data doesn't become a guess.** If something the strategy reads is still missing
+  14 days after the end, the trial closes without a score. The strategy can start another.
+
+**Why it's there.** 50 days are too few to tell skill from luck, so a good trial proves
+little. A fall deeper than years of testing ever showed is a clear warning.
+
+A hosted account can run the same trial with real orders on Hyperliquid's test network. Its return is
+written beside the score and doesn't decide anything.
+
+In the code: [`windows.py`](../src/archon_judge/windows.py).
+
+## Every number in one place
+
+| What | Value |
+| --- | --- |
+| Charge on each change of position, `FEE_BPS` | 5.5 bps a side |
+| The same, in the second run, `STRESS_FEE_BPS` | 8.5 bps a side |
+| Interest on cash, `CASH_PCT_YEAR` | 4% a year |
+| Days in a year, `YEAR_DAYS` | 365.25 |
+| Deepest fall allowed, against the mix's, `MIX_FALL` | 1.5 times |
+| Chance that luck passes any strategy on one set of data, `FWER` | 5% |
+| Settings one strategy can bring, `MAX_CELLS` | 100 |
+| Wait before the first scored window, `FIT_DAYS` | 365 days |
+| Length of a live trial, `FORWARD_DAYS` | 50 days |
+| Wait for missing data after a trial, `INPUT_GRACE_DAYS` | 14 days |
+| Early: tested days | 548 or more |
+| Early: independent bets, in blocks of 30 days | 8 or more |
+| Early: annual return at the higher cost | 10% or more |
+| Early: p-value | under 0.05 |
+
+The names are the ones in [`standard.py`](../src/archon_judge/standard.py) and
+[`windows.py`](../src/archon_judge/windows.py). The desk applies the Early numbers when it makes the
+list, and this page is where they're published.
+
+## What changed on 21 November 2026
+
+Until then, a strategy was compared with holding an equal amount of every market in its data, and its
+luck test was the probabilistic Sharpe ratio of its daily lead over that. Verdicts from before the change
+stay in the record as they were, and `verify` checks each one by the rules it was judged under.
+
+Next: [judge your own strategy](your-own-strategy.md) with these rules, or read how
+[the record](record.md) keeps the count honest.

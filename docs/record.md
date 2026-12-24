@@ -1,149 +1,298 @@
-# The record
+# The record that can't be quietly rewritten
 
-[Archon](../README.md) · [Architecture](architecture.md) · [Evaluation standard](standard.md) · [Python walkthrough](walkthrough.md)
+[Archon](../README.md) · [All pages](README.md) · Next: [Recompute a verdict by hand](walkthrough.md)
 
-Everything the desk registers, counts, judges and forward-tests is a line in one append-only
-record. [`record.py`](../src/archon_contract/record.py) reads it and checks it.
+Archon's desk writes down every strategy it puts through a full test in one long file: the try, the result and what
+happened next, failures included. Each line carries a fingerprint of the line before it, so an old line
+can't be changed without it showing. This page explains how that works, what `verify` checks and what a
+copy of the file can prove.
 
-## Inputs for verification
+## <a id="lines-and-the-chain"></a>One line
 
-The verifier needs a complete `record.jsonl` file. The website’s timeline shows selected fields;
-its rows do not contain all the bytes needed to recompute each hash. Production record and verdict
-files are not included in this repository. The [walkthrough](walkthrough.md) uses the sample created by `demo --save sample`.
-
-A complete record lets `verify` check the chain and the decisions recorded in it. To recompute S2
-from daily figures, also supply the full verdict files, named by their hashes, in a `verdicts`
-folder beside the record. The command accepts `--bodies` for a different folder.
-
-![The record holds the decisions. Full verdicts add daily data to recompute the mix and S2.](../assets/readme/evidence.svg)
-
-## Lines and the chain
-
-The record is one file with one JSON object per line, written with sorted keys and no spaces.
-Every line carries:
-
-| Field | What it is |
-|---|---|
-| `seq` | The line's number, from 1 |
-| `kind` | What the line records (below) |
-| `prev_sha256` | The sha256 of the exact bytes of the line before it, without its line break; `null` on line 1 |
-| `written_utc` | When it was written |
-
-The first and only `genesis` is line 1. Each following line names the hash of the previous
-line. Change a verdict and leave the next line alone, and the next link breaks.
-
-![The demo edits line 4, breaking the link on line 5. Even with repaired links, the changed R1 field contradicts its embedded verdict.](../assets/readme/chain.svg)
-
-The **head** is the SHA-256 of the last line. `verify` prints it alongside the number of
-lines checked. Compare it with an independently retained head for the same length to detect
-a rewritten history. For a longer copy, compare the hash at the saved line number after
-checking the chain. A shorter copy lacks that checkpoint. On its own, a consistent copy
-cannot establish who published it or whether later rows exist.
-
-Here is a shortened example of a counted attempt.
+The file holds one JSON object per line. This is the third line of the sample that `archon-judge demo`
+writes. It counts a try. In the file it's a single line and the fingerprints are longer.
 
 ```json
-{"kind":"spend","prev_sha256":"…","procedure_hash":"…","seq":3,"store":"hyperliquid","written_utc":"…"}
+{
+  "kind": "spend",
+  "prev_sha256": "73611776da3f…",
+  "procedure_hash": "e0d49dcc595a…",
+  "seq": 3,
+  "store": "hyperliquid",
+  "written_utc": "2026-10-26T08:00:00+00:00"
+}
 ```
+
+Four fields are on every line:
+
+| Field | What it says |
+| --- | --- |
+| `seq` | The line's number, counting from 1 |
+| `kind` | What happened, from [the list below](#kinds) |
+| `prev_sha256` | The fingerprint of the line before. On line 1 it's `null` |
+| `written_utc` | When the line was written |
+
+The rest depends on the kind. Here, `procedure_hash` is the strategy's own fingerprint and `store` is
+the market data it was tested on.
+
+## The chain
+
+A fingerprint is a SHA-256 hash of a line's exact bytes. Change one character and the fingerprint comes
+out completely different. So every line locks the one before it.
+
+![Three copies of a five-line record. As written, every line fits the next. In the second copy line 4 was changed, and now line 5 doesn't fit. In the third the links were rebuilt, and line 4 contradicts its own figures.](../assets/readme/chain.svg)
+
+Say someone wants to swap a result afterwards, a pass for a fail or a fail for a pass. There are two ways to
+try:
+
+- **Change the line.** The next line still holds the old fingerprint, so the chain breaks there.
+- **Change the line and rebuild every link after it.** The links match again, but now the verdict
+  disagrees with the figures beside it. Every fingerprint from there to the end is different too.
+
+`archon-judge demo` tries both on a small record and shows you why each one is refused.
+
+The fingerprint of the last line is called the **head**. It stands for the whole file, so keep the head
+and the number of lines whenever you check a copy. In any later copy, the line with that number has to
+have the fingerprint you kept. If it doesn't, the file was rewritten. If the line isn't there, the file was
+cut short.
 
 ## Kinds
 
-| Kind | Written | Holds |
-|---|---|---|
-| `genesis` | First, once | How many strategies were tried on each store before the record opened (`prior_groups`) |
-| `register` | Before the strategy’s first counted test | Its hash. A hash registers once |
-| `spend` | Before a counted run | The store and the strategy's hash. Each raises that store's Neff by one |
-| `verdict` | After the run | R1, the S2 p-value with the Neff and cut it was judged at, the figures at both costs, and the sha256 of the whole verdict, whose daily figures are kept beside the record |
-| `window-open` | Before the window's first bar | The strategy, its setting, the replay version and the first and last bar |
-| `demotion` | When a window withdraws a strategy | The window and why |
-| `window-close` | Once the window has ended | The replay, the hosted run's return, and the verdict it was compared with |
-| `window-unscored` | Once a required data source is still short 14 days after the end | The window, strategy and last observed timestamp of each stalled source |
-| `flagship` | When a strategy becomes the one every hosted account trades | Its hash, the day it took over, why, and the strategy it replaced. The latest is current. Earlier verdicts and window records stay intact |
+| Kind | When it's written, and what it holds |
+| --- | --- |
+| `genesis` | Once, as line 1. How many strategies were tried on each store before the record began (`prior_groups`) |
+| `register` | Before a strategy's first full test. Its fingerprint, which can register only once |
+| `spend` | Before each counted test. The strategy and the store, whose count goes up by one |
+| `verdict` | After the test. R1 and S2, the count and the bar, the figures at both costs, and the full verdict's fingerprint |
+| `window-open` | Before a live trial's first price. The strategy, its setting, and the first and last moment of the trial |
+| `demotion` | When a trial throws a strategy out. Which trial, and why |
+| `window-close` | After a trial has ended. Its result, and the verdict it was compared with |
+| `window-unscored` | 14 days or more after a trial ends, if data is still missing. When each missing input was last seen |
+| `flagship` | When accounts get a new portfolio to follow. The strategy, the one it replaced, the day and the reason |
+
+[The rules](standard.md) explain R1, S2, counts and trials.
+
+## <a id="inputs-for-verification"></a>Check a copy
+
+```sh
+archon-judge verify sample/record.jsonl
+```
+
+([How to run the commands](README.md#run-the-commands).) There are two things to check, and the second is
+optional.
+
+![One line of the record holds a verdict's fingerprint. The fingerprint matches one file of daily figures. Work the verdict out again from that file and you get the same result.](../assets/readme/evidence.svg)
+
+- **The record**, a `record.jsonl` file, is enough to check the chain and every decision in it.
+- **The full verdicts** hold the daily returns behind each result. With them, `verify` works out the mix
+  and the luck test again from scratch. It looks in a `verdicts` folder beside the record, or wherever
+  `--bodies` points.
+
+You can make a sample of both with `archon-judge demo --save sample`. The desk's own record isn't in this
+repository. [The desk's page](https://archon.quest/desk) shows its newest lines, but only some of each
+line's fields, so those can't be used to recompute a fingerprint.
 
 ## What `verify` checks
 
-- Every line follows the one before it, numbered in order, and the genesis is line 1.
-  Each JSON object in the record and any supplied full verdict has unique keys.
-- The genesis supplies `prior_groups` as an object of nonnegative integer counts. An empty object
-  or a zero count is valid; booleans, fractional values and negative counts are refused.
-- A strategy is counted only once registered, and judged only once counted on that store.
-- Each procedure definition supplied in a registration or verdict hashes to the strategy it
-  names, including the definition in a supplied whole verdict. Registrations and verdicts may
-  omit the definition, except that checking an unscored window needs its registered definition.
-  Hashing follows the writer's encoding of correctly typed empty optional fields, including
-  omitted empty market and gate lists in nested sleeves. Other nested values,
-  unknown fields and numeric types retain their identity. This checks the supplied definition;
-  replaying its trades also requires the market data.
-- A flagship transition names a previously registered strategy, different from the current one.
-  Its `replaces` names the current flagship; the first has no predecessor (`null` or absent).
-  A strategy can return after another has replaced it. These history checks do not judge the choice.
-- Each verdict's Neff is every strategy tried on its store before it, its cut is the Sidak cut
-  for that Neff, and its R1 and S2 follow from its own figures. The `hyperliquid`,
-  `hyperliquid-all` and `hyperliquid-spot` stores share the sum of their genesis counts and every
-  evaluation on any of them. Other stores keep separate counts; counting the same strategy on
-  two Hyperliquid stores adds two evaluations, even if only one reaches a verdict.
-- The verdict's p-value agrees with its S2 claim. Its procedure hash, venue and R1 result, when stated
-  in the verdict, agree with the record line that contains it.
-- Each supplied full verdict matches its SHA-256 and its record line. For version 2,
-  the verifier uses daily log returns for the strategy, Bitcoin and the S&P 500 to recompute
-  the S2 p-value. It also recomputes the recorded mix from the two market series and cash
-  when a benchmark is present. Version 1 uses daily excess over holding for S2.
-- Each window opened before its first bar, runs 50 days, closed only after it
-  ended, was compared with its strategy's latest verdict, and withdrew its strategy exactly when
-  the standard says it must. A strategy has only one open window at a time, across all stores,
-  and a later window starts after its previous scored or unscored outcome was recorded.
-  Its withdrawal and close rows must name the procedure in its opening.
-  `windows.bound(opening)` reads the opening's `replay_version` as the integer 1 or 2.
-  When that field is absent, only the original `standard_version` of 1 can select replay 1.
-  The verifier refuses other missing or unsupported replay numbers.
-  When the registration supplies its definition, the opening selects a setting from its grid,
-  including exactly one registered setting for each nested sleeve, and starts at its interval's
-  next close. Registrations containing only a hash cannot supply those two checks.
-  This checks membership by value: integer and real numbers can match, but booleans are distinct.
-  The private evaluator's parameter types are a separate check; matching a registered value
-  does not certify that the evaluator can read that setting.
-  Any supplied opening dates and replay first or last dates must name the same instants as the
-  opening's integer millisecond boundaries. Dates carry an explicit UTC or numeric offset;
-  only the seconds field can carry a fraction, compared without rounding in both clock and offset. Equivalent time zones
-  and precision are accepted; a changed instant is refused. These checks bind the supplied setting and period;
-  they do not replay the trades or assume that every intermediate bar was observed.
-  If a scored close supplies replay bar or market counts, each must be a positive integer.
-  Older compact closes can omit either count; the counts do not establish complete market or bar coverage.
-  Replay return and drawdown must be finite numbers. Supplied hold figures, fees and non-null hosted
-  returns must also be finite numbers, never booleans. An absent or null hosted return remains unavailable.
-  A referenced verdict must supply a finite numeric stress drawdown, including in its whole body when supplied.
-  These checks make the withdrawal comparison readable; they do not recompute replay performance.
-- A window that ends without a score has waited 14 days past its end. Its row
-  names the sources that stopped and their last observations. It contains no performance figures or withdrawal.
+It stops at the first thing that doesn't fit and names the line.
+
+### The chain
+
+- Lines are numbered in order, and each names the fingerprint of the one before.
+- Line 1 is the `genesis`, and there's only one.
+- No field appears twice on a line, and the last line is complete.
+
+### The counting
+
+- A strategy is counted only after it's registered, once per store.
+- It's judged only after it's counted.
+- Each verdict was held to the count at that moment: the tries from before the record, plus every
+  `spend` so far. Hyperliquid's three stores
+  [share one count](standard.md#what-counts-as-a-try).
+- When a line includes the strategy's definition, that definition gives the fingerprint it claims.
+
+### The verdicts
+
+- The bar is the right one for the count, and S2 passes only if the p-value is below it.
+- R1 follows from the returns and worst falls in the verdict.
+- The summary on the line and the verdict inside it agree.
+- With the full verdicts, each file has the fingerprint the record gives it, and its daily returns lead
+  to the same mix and the same p-value.
+
+A verdict from before [the change of 21 November 2026](standard.md#what-changed-on-21-november-2026) is
+checked by the rules it was judged under.
+
+### The live trials
+
+- A trial was written down before its first price, starts at the strategy's next close and runs for
+  exactly 50 days.
+- It trades one of the settings the strategy was registered with.
+- A strategy has one trial at a time. The next can start only after the last one's result is written.
+- A trial closes only after its end, and it's compared with the strategy's latest verdict.
+- The strategy was thrown out exactly when the rules say so: when it fell deeper than in its whole test
+  at 8.5 bps.
+- A trial without a score waited 14 days for its missing data. Its line names what was
+  missing and gives no result.
+
+### The portfolio's changes
+
+- A new portfolio is a registered strategy, and not the one already in use.
+- It names the one it replaces correctly. The first one replaces nothing.
+- An earlier portfolio can come back later.
+
+These lines are checked as history. Whether the choice was a good one is a question for the verdicts.
+
+## What a copy proves
+
+| What you can be sure of | From the record alone | With the full verdicts |
+| --- | :---: | :---: |
+| No line was changed, dropped or slipped in without rebuilding the chain | Yes | Yes |
+| Every verdict was held to the right bar | Yes | Yes |
+| Every mix and p-value follows from the daily returns | No | Yes |
+| The chain wasn't rebuilt or cut short since you last looked | If you kept the head | If you kept the head |
+
+A copy can't tell you who published it, that every try was written down, or that the daily returns came from
+real prices. Checking the prices takes the market data and the strategy itself.
 
 ## Checking a revealed commitment
 
-A commitment fixes the content of a submission before the body is revealed. Here is a
-small example using the [Python API](../src/archon_contract/record.py). The JSON field
-order and whitespace differ, but both encodings give the same canonical bytes.
+A commitment lets someone fix an idea today and show it later. They publish a fingerprint of the idea
+mixed with a secret, the *salt*. When they reveal both, anyone can check that nothing changed in
+between:
 
-```python
-from archon_contract import record
-
-salt = b"example salt"
-digest = record.sha256(salt + b'{"a":1,"b":2}')
-record.verify_reveal(digest, salt, b'{ "b": 2, "a": 1 }')
+```sh
+archon-judge verify-reveal DIGEST --salt-file SALT BODY
 ```
 
-`python -m archon_contract verify-reveal DIGEST --salt-file SALT BODY` checks a supplied reveal.
-`DIGEST` is exactly 64 hexadecimal characters. `SALT` is a file of nonempty raw salt bytes;
-every byte counts, including a leading zero or trailing newline. `BODY` holds a UTF-8 JSON object.
+`DIGEST` is the published fingerprint, 64 hexadecimal characters. `SALT` is a file with the secret's raw
+bytes. `BODY` is a file with the idea as a JSON object. The same check in Python:
 
-The digest is SHA256 of the salt bytes followed immediately by the canonical body bytes.
-The body uses the record's existing Python JSON convention: sorted keys in every object,
-compact separators, ASCII-escaped Unicode and UTF-8 output, with no final newline. Object key
-order and surrounding whitespace do not matter. Array order, explicitly present empty fields,
-and the distinction between an integer and a floating-point value do. Duplicate object keys
-and non-finite numbers are refused. Decimal and exponent tokens use Python's binary64 `float`
-before serialization; for example, `1e-400` rounds to `0.0`. An independent implementation must
-use the same number encoding.
+```python
+from archon_judge import record
 
-The Python API is `record.verify_reveal(digest, salt_bytes, body_bytes)`. It returns without
-error when the supplied preimage matches, and raises `RecordError` otherwise. The command
-prints the result without printing the salt or body. It checks preimage equality; authenticated
-registration, wallet identity and reveal timing require the associated public receipts.
+salt = b"example salt"
+body = b'{"a":1,"b":2}'
+digest = record.sha256(salt + body)
+
+shown = b'{ "b": 2, "a": 1 }'
+record.verify_reveal(digest, salt, shown)
+```
+
+It returns quietly when everything matches and raises `RecordError` when it doesn't. The spaces and the
+order of the fields don't matter, as the example shows. A match proves the content. Who committed it,
+and when, has to come from wherever the fingerprint was published.
+
+## Exact rules
+
+Everything a second implementation needs. The code is
+[`record.py`](../src/archon_judge/record.py), and [its tests](../tests/test_record.py) show each
+rule being broken.
+
+<details>
+<summary>How a line is written and hashed</summary>
+
+- The file is UTF-8, one JSON object per line, and every line ends with `\n`.
+- Keys are sorted, separators are `,` and `:` with no spaces, and other alphabets are written as ASCII
+  escapes.
+- `prev_sha256` is the SHA-256 of the previous line's exact bytes, without its line break. Reformatting a
+  line changes its hash.
+- Two equal keys in one object are refused, in the record and in a full verdict.
+
+</details>
+
+<details>
+<summary>Counts</summary>
+
+- `prior_groups` is an object of whole numbers, zero or more. An empty object is fine. Booleans,
+  fractions and negative numbers are refused.
+- `hyperliquid`, `hyperliquid-all` and `hyperliquid-spot` share the sum of their prior counts and every
+  `spend` on any of them. Any other store has its own count.
+- One strategy counted on two Hyperliquid stores adds two, even if only one of them reaches a verdict.
+
+</details>
+
+<details>
+<summary>A strategy's fingerprint</summary>
+
+- It's the SHA-256 of the strategy's definition, written the same way as a line.
+- Optional fields that are empty are left out before hashing: `markets`, `gates` and the ones in
+  `windows.EXTRAS`. A field counts as empty only with the right type, such as `[]` for a list.
+- Inside a combined strategy, `markets` and `gates` are always written for each part, even when empty.
+- Every other value, unknown fields included, is hashed as it stands. `1` and `1.0` give different
+  fingerprints.
+- A `register` or `verdict` line may leave the definition out. Then the checks that need it are skipped,
+  except for a `window-unscored` line, which can't be checked without it.
+
+</details>
+
+<details>
+<summary>Verdicts</summary>
+
+- `standard_version` 2 is checked against the mix and the luck test
+  [on the rules page](standard.md#more-than-luck). Version 1, the default when the field is missing, is
+  checked against holding the markets and the probabilistic Sharpe ratio.
+- The bar has to match to one part in 10<sup>12</sup>.
+- A p-value worked out again from daily returns has to match to one part in 10<sup>9</sup>, or to within
+  10<sup>-12</sup>. The mix has to match to one part in 10<sup>9</sup>, or to within 10<sup>-9</sup>.
+- Apart from the daily returns, a full verdict has to equal the verdict inside its line.
+- When a verdict names its strategy, its store or its R1 result, they have to equal the line's.
+
+</details>
+
+<details>
+<summary>Live trials</summary>
+
+**Opening**
+
+- `start_ms` and `end_ms` are whole milliseconds, exactly 50 days apart, and `written_utc` is
+  before the start.
+- `replay_version` is the whole number 1 or 2. If the field is missing, only `standard_version` 1 is
+  accepted, and it means 1.
+- If the registration includes the definition, the setting has to be one of its listed settings, with one
+  for each part of a combined strategy. The start has to be the next close of the strategy's price bars.
+- A setting matches by value, so `1` and `1.0` are the same here and `true` is neither.
+
+**Closing**
+
+- The close and any withdrawal name the same strategy as the opening. The withdrawal is written first.
+- The return and worst fall are finite numbers. So are the holding figures, the fee and the hosted return,
+  when they're given. A hosted return of `null` means there wasn't one.
+- Counts of price bars and markets, when given, are whole numbers from 1.
+- The verdict it's compared with has to supply a worst fall at 8.5 bps.
+
+**Closing without a score**
+
+- The line is written 14 days or more after the end, and the trial has no withdrawal.
+- It holds the four common fields, `procedure_hash`, `window` and `stalled_inputs`, and nothing else.
+- `stalled_inputs` names at least one input. Each comes with the last time it was seen, in whole
+  milliseconds, before the trial's end.
+
+These checks cover the setting, the dates and the decision. They don't trade the strategy again.
+
+</details>
+
+<details>
+<summary>Dates and times</summary>
+
+- A time carries its offset: `Z`, or a number such as `+00:00`.
+- Only the seconds can have a fraction, and it's compared without rounding.
+- When a trial gives a date as well as milliseconds, both have to be the same instant. The same instant in
+  another time zone is fine.
+
+</details>
+
+<details>
+<summary>Revealed commitments</summary>
+
+- The digest is the SHA-256 of the salt's bytes followed directly by the body's bytes.
+- The salt can't be empty, and every byte counts, a trailing line break included.
+- The body is UTF-8 JSON and has to be an object. Before hashing it's rewritten the way a line is: sorted
+  keys, no spaces, ASCII escapes, no line break at the end.
+- The order of a list matters. So do empty fields, and the difference between `1` and `1.0`.
+- Two equal keys, infinities and `NaN` are refused.
+- Decimal numbers are read as 64-bit floats and written the way Python writes them, so `1e-400` becomes
+  `0.0`. Another implementation has to do the same.
+
+</details>
+
+Next: [recompute a verdict by hand](walkthrough.md), using the sample record.

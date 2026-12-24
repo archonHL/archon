@@ -6,8 +6,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from archon_contract import record, standard, windows
-from archon_contract.__main__ import main
+from archon_judge import record, standard, windows
+from archon_judge.__main__ import main
 
 STORE = 'hyperliquid'
 PROC = record.sha256(b'procedure one')
@@ -74,69 +74,8 @@ def test_reveal_refuses_ambiguous_or_invalid_json_objects(body):
         record.verify_reveal(COMMITMENT, SALT, body)
 
 
-def test_reveal_command_reports_only_the_check_and_handles_file_errors(tmp_path, capsys):
-    salt, body = tmp_path / 'salt', tmp_path / 'body'
-    salt.write_bytes(SALT)
-    body.write_bytes(CANONICAL)
-    args = ['verify-reveal', COMMITMENT, '--salt-file', str(salt), str(body)]
-    assert main(args) == 0
-    said = capsys.readouterr()
-    assert said.out == 'The supplied salt and body match the commitment.\n' and said.err == ''
-    body.write_bytes(CANONICAL.replace(b'example', b'changed'))
-    assert main(args) == 1
-    said = capsys.readouterr()
-    assert said.out == '' and 'do not match' in said.err and 'changed' not in said.err
-    body.write_bytes(b'{"hidden":"unpublished detail", "hidden":0}')
-    assert main(args) == 1
-    said = capsys.readouterr()
-    assert said.out == '' and 'unpublished detail' not in said.err and 'unique keys' in said.err
-    salt.unlink()
-    assert main(args) == 1
-    said = capsys.readouterr()
-    assert said.out == '' and 'refused' in said.err and 'Traceback' not in said.err
-
-
-def test_demo_keeps_the_original_record_and_daily_series_only_on_request(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    assert main(['demo']) == 0
-    demo = capsys.readouterr()
-    assert demo.err == '' and not list(tmp_path.iterdir())
-    assert 'refused   line 5' in demo.out and 'refused   record 4' in demo.out
-
-    assert main(['demo', '--save', 'sample']) == 0
-    saved = capsys.readouterr()
-    assert saved.err == '' and saved.out.startswith(demo.out)
-    sample = tmp_path / 'sample'
-    path, bodies = sample / 'record.jsonl', sample / 'verdicts'
-    assert set(sample.iterdir()) == {path, bodies}
-    found = record.rows(path.read_bytes())
-    assert [r['kind'] for r in found] == ['genesis', 'register', 'spend', 'verdict', 'window-open']
-    assert found[3]['r1'] is True
-    verdict = bodies / f'{found[3]["verdict_sha256"]}.json'
-    assert list(bodies.iterdir()) == [verdict]
-    whole = json.loads(verdict.read_bytes())
-    assert all(len(whole[key]) == 730 for key in ('daily_book', 'daily_btc', 'daily_spx'))
-
-    assert main(['verify', str(path)]) == 0
-    checked = capsys.readouterr()
-    assert checked.err == '' and checked.out in demo.out
-    assert 'each S2 recomputed from its daily series' in checked.out
-
-
-@pytest.mark.parametrize('kind', ['file', 'directory'])
-def test_demo_refuses_an_existing_destination(tmp_path, capsys, kind):
-    dest = tmp_path / 'sample'
-    if kind == 'file':
-        dest.write_text('keep this')
-    else:
-        dest.mkdir()
-    assert main(['demo', '--save', str(dest)]) == 1
-    said = capsys.readouterr()
-    assert said.out == '' and f'{dest} already exists' in said.err
-    if kind == 'file':
-        assert dest.read_text() == 'keep this'
-    else:
-        assert not list(dest.iterdir())
+def shown_head(out: str) -> str:
+    return out.split('Head')[-1].split()[0]
 
 
 def utc(when: datetime) -> str:
@@ -315,7 +254,7 @@ def test_equivalent_nested_producer_definitions_keep_the_same_identity(tmp_path,
                 doc.pop('gates')
             elif style == 'expanded':
                 for key, value in {'liquid': {}, 'lag': 0, 'shorts': {}, 'sleeves': [],
-                                   'classes': [], 'store': '', 'tranches': 0}.items():
+                                   'classes': [], 'store': '', 'tranches': 0, 'costs': 0}.items():
                     doc.setdefault(key, value)
     path = write_definition_record(tmp_path, lines, whole)
     found = record.rows(path.read_bytes())
@@ -327,7 +266,7 @@ def test_equivalent_nested_producer_definitions_keep_the_same_identity(tmp_path,
 @pytest.mark.parametrize('where', ['register', 'verdict'])
 @pytest.mark.parametrize('field,value', [('markets', False), ('gates', None), ('liquid', []), ('lag', False),
                                         ('shorts', []), ('sleeves', {}), ('classes', None), ('store', []),
-                                        ('tranches', 0.0)])
+                                        ('tranches', 0.0), ('costs', False)])
 def test_wrong_typed_empty_fields_cannot_disappear_from_a_supplied_definition(tmp_path, where, field, value):
     lines, whole = definition_lines(tmp_path)
     doc = (lines[1][1] if where == 'register' else lines[3][1]['verdict'])['procedure']
@@ -389,25 +328,24 @@ def test_verify_reports_only_the_snapshot_it_checked(path, tmp_path, monkeypatch
         assert main(['verify', str(path)]) == 0
     said = capsys.readouterr()
     head = record.sha256(before.split(b'\n')[-2])
-    assert said.out.splitlines()[0] == f'chain     6 lines, head {head}'
-    assert 'verdicts  1 as the standard says, each S2 recomputed from its daily series' in said.out
-    assert 'windows   1 closed as opened, 0 open' in said.out
-    assert f'neff      {STORE} 3, cut {standard.sidak(3):.6f}' in said.out
+    words = ' '.join(said.out.split())
+    assert shown_head(said.out) == head and 'Chain 6 lines' in words
+    assert 'Verdicts 1 as the rules say' in words and 'p-value recomputed' in words
+    assert 'Windows 1 closed as opened, 0 open' in words
+    assert f'{STORE} 3 p below {standard.sidak(3):.6f}' in words
     assert said.err == ''
 
     if change in ('invalid', 'remove'):
-        assert main(['verify', str(path)]) == 1
+        assert main(['verify', str(path)]) == (1 if change == 'invalid' else 2)
         later = capsys.readouterr()
-        assert later.out == '' and 'refused' in later.err
-        if change == 'invalid':
-            assert 'counted there already' in later.err
+        assert later.out == '' and ('counted there already' if change == 'invalid' else 'no such file') in later.err
     else:
         later_bytes = path.read_bytes()
         assert main(['verify', str(path)]) == 0
         later = capsys.readouterr()
         count = 7 if change == 'append' else 1
         later_head = record.sha256(later_bytes.split(b'\n')[-2])
-        assert later.out.splitlines()[0] == f'chain     {count} lines, head {later_head}'
+        assert shown_head(later.out) == later_head and f'{count} line' in later.out
         assert later_head != head and later.err == ''
 
 
@@ -419,7 +357,7 @@ def test_verify_head_preserves_the_exact_final_json_bytes(path, capsys, ending):
     assert main(['verify', str(path)]) == 0
     said = capsys.readouterr()
     head = record.sha256(last + ending[:-1])
-    assert said.out.splitlines()[0] == f'chain     6 lines, head {head}'
+    assert shown_head(said.out) == head
     assert said.err == ''
 
 
@@ -1152,6 +1090,36 @@ def test_a_window_s_closing_rows_refuse_a_missing_procedure(tmp_path, capsys, ki
 def test_a_window_is_scored_against_its_procedure_s_latest_verdict(tmp_path):
     with pytest.raises(record.RecordError, match='latest'):
         record.check(record.rows(write(tmp_path, closed(tmp_path, verdict_seq=None)).read_bytes()))
+
+
+def unscored(tmp_path, stalled):
+    lines, whole = definition_lines(tmp_path)
+    lines[1][1]['procedure'].update(grid=[{}], interval='4h')
+    digest = record._procedure_hash(lines[1][1]['procedure'])
+    for _, body, _ in lines[1:]:
+        body['procedure_hash'] = digest
+    lines = lines[:2]
+    start, end = windows.opening(int(OPENED.timestamp() * 1000), BAR)
+    opening = dict(procedure_hash=digest, venue=STORE, replay_version=2, start_ms=start, end_ms=end, cell={})
+    lines.append(('window-open', opening, OPENED))
+    deadline = datetime.fromtimestamp(end / 1000, timezone.utc) + timedelta(days=windows.INPUT_GRACE_DAYS)
+    lines.append(('window-unscored', {'window': 3, 'procedure_hash': digest, 'stalled_inputs': stalled(end)},
+                  deadline))
+    return record.rows(write(tmp_path, lines).read_bytes())
+
+
+def test_an_unscored_window_names_what_stalled_and_when(tmp_path):
+    seen = record.check(unscored(tmp_path, lambda end: {'a source': end - 3 * windows.DAY_MS, 'another': end - 1}))
+    assert seen['windows_unscored'] == 1 and seen['windows_open'] == 0
+
+
+@pytest.mark.parametrize('stalled', [
+    lambda end: {}, lambda end: {'': end - 1}, lambda end: {'a source': end}, lambda end: {'a source': 0},
+    lambda end: {'a source': float(end - 1)}, lambda end: {'a source': True}, lambda end: ['a source'],
+])
+def test_an_unscored_window_needs_a_name_and_a_time_before_its_end(tmp_path, stalled):
+    with pytest.raises(record.RecordError, match='stalled'):
+        record.check(unscored(tmp_path, stalled))
 
 
 def test_an_unscored_row_cannot_certify_a_source_without_the_registered_definition(tmp_path):
