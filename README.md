@@ -120,4 +120,5 @@ python -m pytest -q
 ```
 
 [Archon](https://archon.quest) · [Engine reference](https://archon.quest/docs/engine/) ·
+[Documentation](https://archon.quest/docs/) · [Key safety](https://archon.quest/docs/safety/) ·
 [Apache 2.0 license](LICENSE)
