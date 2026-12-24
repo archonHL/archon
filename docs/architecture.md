@@ -22,7 +22,8 @@ when the exchange's reply never arrives.
    50 days. A fall deeper than in its whole test throws it out for good.
 6. **It can join the portfolio.** Two good strategies can still make the same bet on the same day. So the desk
    tests the whole combination, with the cost of moving from one day's holdings to the next. The combination
-   has to be listed in its own right, as Proven or Early. Its trial on new days starts before accounts follow it.
+   has to be listed in its own right, and shows as [Early](standard.md#listing) because its parts were picked on
+   the same past prices. Its trial on new days starts before accounts follow it.
 7. **Accounts trade it.** At each close, the end of a fixed period such as four hours, every account gets the
    orders that move it toward the portfolio.
 

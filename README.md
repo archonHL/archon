@@ -88,7 +88,8 @@ does it all again at higher costs.
 
 A strategy that passes all three is **Proven**. One that passes the first two, with the third still open, can be
 **Early** if it clears [a few more checks](docs/standard.md#listing). Both can trade in the portfolio, and each starts
-a 50-day trial on live prices that can still throw it out.
+a 50-day trial on live prices that can still throw it out. A portfolio of several strategies always shows
+as Early.
 [Read the full rules](docs/standard.md), with every formula.
 
 ## Judge your own strategy

@@ -277,6 +277,9 @@ It also can't have fallen as far as holding its markets did, in any finished liv
 A strategy moves between the tiers as the count of tries grows. If it fails R1 anywhere, it isn't
 listed. Nothing keeps the list full: when no strategy qualifies, it's empty.
 
+A portfolio of several strategies always shows as Early, even when it passes S2. The count takes it as one
+try, but its parts were picked on the same past prices it's tested on.
+
 <details>
 <summary>Independent bets, ranking and what Hosted offers</summary>
 
