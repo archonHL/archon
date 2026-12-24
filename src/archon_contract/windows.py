@@ -59,7 +59,7 @@ def check_cell(procedure: Mapping, cell: Mapping) -> None:
 
 
 def sources(procedure: Mapping, cell: Mapping) -> set[str]:
-    """The feed gates, chosen family cell and cohort used by this trial, including each pinned sleeve."""
+    """The feed gates, chosen family cell, stated book and cohort used by this trial, including each pinned sleeve."""
     check_cell(procedure, cell)
     own = {k: v for k, v in cell.items() if k != 'sleeves'}
     names = {gate['series'] for gate in procedure.get('gates', ()) if gate['kind'] in ('signal', 'market')}
@@ -69,6 +69,8 @@ def sources(procedure: Mapping, cell: Mapping) -> set[str]:
         raise ValueError('cohort denotes a copy construction, not a feed series')
     if procedure['family'] == 'ranked':
         names.update(RANKED_SERIES.get(own['by'], ()))
+    if procedure['family'] == 'stated':
+        names.add(procedure['construction']['book'])
     if procedure['construction']['kind'] == 'copy':
         names.add('cohort')
     sleeves = procedure.get('sleeves', ())
