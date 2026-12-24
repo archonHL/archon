@@ -15,7 +15,7 @@ from archon_contract.standard import STRESS_FEE_BPS
 INPUT_GRACE_DAYS = 14
 FORWARD_DAYS = 50
 DAY_MS = 86_400_000
-RANKED_SERIES = {'long_share': ('bybit_long_share',), 'quiet': ('binance_funding',), 'bought': ('binance_funding', 'binance_taker_share'), 'pressure': ('binance_close_place',), 'crowded': ('bybit_long_share',), 'listed': ('spot_listings',)}
+RANKED_SERIES = {'long_share': ('bybit_long_share',), 'quiet': ('binance_funding',), 'bought': ('binance_funding', 'binance_taker_share'), 'pressure': ('binance_close_place',), 'crowded': ('bybit_long_share',), 'listed': ('spot_listings',), 'earnings': ('us_earnings',)}
 EXTRAS = ('liquid', 'lag', 'shorts', 'sleeves', 'classes', 'store', 'tranches', 'costs')
 
 
