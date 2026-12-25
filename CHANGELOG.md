@@ -1,5 +1,12 @@
 # What's new
 
+## 3.1.0 · A live trial allows for a bad stretch
+
+- **A live trial withdraws a strategy at 1.5 times its tested worst fall**, and no deeper than 30% unless the test fell
+  further. The old line was the tested fall itself, which a strategy as good as its test often passes.
+- **Each close names its line** in `line_pct`, and `verify` works it out again. Closes without one are checked against the
+  old line, so earlier records verify as before.
+
 ## 3.0.0 · Archon's judge, as a tool you can run
 
 - **`archon-judge luck`** makes a thousand strategies that flip coins, shows how brilliant the best one looks and

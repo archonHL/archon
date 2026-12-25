@@ -306,7 +306,7 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
     """
     registered, counted, tried, latest, opened, withdrawn = {}, set(), {}, {}, {}, set()
     closed_at, checked_risk = {}, {}
-    flagship = None
+    flagship, lined = None, False
     prior = found[0].get('prior_groups') if found else {}
     if not isinstance(prior, dict) or any(type(n) is not int or n < 0 for n in prior.values()):
         raise RecordError('record 1: prior_groups must be an object of nonnegative integer counts')
@@ -436,6 +436,12 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
             if verdict is not None:
                 _check_number(_stress_drawdown(verdict), at, 'verdict stress drawdown_pct')
                 _check_number(checked_risk[r['verdict_seq']], at, 'whole verdict stress drawdown_pct')
+            if lined and 'line_pct' not in r:
+                raise RecordError(f'{at}: no line_pct, though an earlier close has one')
+            if lined := 'line_pct' in r:
+                due = None if verdict is None else windows.line(_stress_drawdown(verdict))
+                if r['line_pct'] != due:
+                    raise RecordError(f'{at}: line_pct is not the line its verdict draws')
             if windows.withdraws(r, verdict) != (r['window'] in withdrawn):
                 raise RecordError(f'{at}: its strategy\'s withdrawal does not follow from the window')
             closed += 1

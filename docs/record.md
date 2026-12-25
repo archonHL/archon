@@ -129,8 +129,8 @@ checked by the rules it was judged under.
 - It trades one of the settings the strategy was registered with.
 - A strategy has one trial at a time. The next can start only after the last one's result is written.
 - A trial closes only after its end, and it's compared with the strategy's latest verdict.
-- The strategy was thrown out exactly when the rules say so: when it fell deeper than in its whole test
-  at 8.5 bps.
+- The strategy was thrown out exactly when the rules say so: when it fell past the line drawn from its
+  whole test at 8.5 bps.
 - A trial without a score waited 14 days for its missing data. Its line names what was
   missing and gives no result.
 
@@ -259,6 +259,9 @@ rule being broken.
   when they're given. A hosted return of `null` means there wasn't one.
 - Counts of price bars and markets, when given, are whole numbers from 1.
 - The verdict it's compared with has to supply a worst fall at 8.5 bps.
+- `line_pct` is the fall that withdraws the strategy, worked out from that worst fall, or `null` without a verdict.
+  Closes from before 25 December 2026 don't have it, and there the worst fall itself was the line. Once one close has it,
+  every later one does.
 
 **Closing without a score**
 

@@ -272,7 +272,7 @@ every verdict:
 - It made an annual return of at least 10% at the higher cost.
 - Its luck test gives a p-value below 0.05.
 
-It also can't have fallen as far as holding its markets did, in any finished live trial.
+It also can't have lost money, or ended flat, in a finished live trial while falling as far as holding its markets did.
 
 A strategy moves between the tiers as the count of tries grows. If it fails R1 anywhere, it isn't
 listed. Nothing keeps the list full: when no strategy qualifies, it's empty.
@@ -312,19 +312,21 @@ Past prices are known to everyone. Tomorrow's aren't. So a strategy also goes on
 50-day forward window, trading one fixed setting on live Hyperliquid prices with simulated
 money.
 
-![A trial is written down first, runs for 50 days on live prices and gets one score at the end. Missing data gets 14 days to arrive. The trial can remove a strategy that falls further than it did in its tests, and it can never add one.](../assets/readme/window.svg)
+![A trial is written down first, runs for 50 days on live prices and gets one score at the end. Missing data gets 14 days to arrive. The trial can remove a strategy that falls too far, and it can never add one.](../assets/readme/window.svg)
 
 - **The dates are fixed first.** The trial is written into the record before its first price exists. It's
   never shortened, moved or scored early.
 - **It's scored once.** After the last day, the strategy runs over the trial's prices with the same costs
   as the test.
-- **It can only throw a strategy out.** If the strategy falls deeper in the trial than in its whole test at
-  8.5 bps, it's withdrawn for good.
+- **It can only throw a strategy out.** If the strategy falls more than 1.5 times as far in the trial as in
+  its whole test at 8.5 bps, it's withdrawn for good. That line is never deeper than
+  30%, unless the test itself fell further.
 - **Missing data doesn't become a guess.** If something the strategy reads is still missing
   14 days after the end, the trial closes without a score. The strategy can start another.
 
 **Why it's there.** 50 days are too few to tell skill from luck, so a good trial proves
-little. A fall deeper than years of testing ever showed is a clear warning.
+little. A strategy as good as its test still falls a little past its old worst now and then. A fall half as deep
+again is a clear warning.
 
 A hosted account can run the same trial with real orders on Hyperliquid's test network. Its return is
 written beside the score and doesn't decide anything.

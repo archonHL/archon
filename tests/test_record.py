@@ -138,14 +138,14 @@ def base(tmp_path):
                              'start_ms': start, 'end_ms': end}, OPENED)]
 
 
-def closed(tmp_path, *, drawdown=-10.0, demoted=False, verdict_seq=4):
+def closed(tmp_path, *, drawdown=-10.0, demoted=False, verdict_seq=4, **close):
     lines = base(tmp_path)
     after = OPENED + timedelta(days=windows.FORWARD_DAYS + 1)
     if demoted:
         lines.append(('demotion', {'procedure_hash': PROC, 'window': 5, 'reasons': ['risk']}, after))
     lines.append(('window-close', {'window': 5, 'procedure_hash': PROC, 'verdict_seq': verdict_seq,
                                    'paper': {'return_pct': 3.0, 'drawdown_pct': drawdown},
-                                   'testnet_return_pct': None, 'reasons': []}, after))
+                                   'testnet_return_pct': None, 'reasons': [], **close}, after))
     return lines
 
 
@@ -1058,6 +1058,33 @@ def test_a_window_withdraws_its_strategy_exactly_when_it_should(tmp_path, drawdo
     else:
         with pytest.raises(record.RecordError, match='withdrawal does not follow'):
             record.check(found)
+
+
+@pytest.mark.parametrize('drawdown, demoted, line, ok', [
+    (-25.0, False, -30.0, True), (-31.0, True, -30.0, True), (-25.0, True, -30.0, False), (-31.0, False, -30.0, False),
+    (-25.0, False, -29.0, False), (-25.0, False, None, False), (-25.0, False, True, False)])
+def test_a_close_with_a_line_follows_it_and_the_line_follows_the_verdict(tmp_path, drawdown, demoted, line, ok):
+    found = record.rows(write(tmp_path, closed(tmp_path, drawdown=drawdown, demoted=demoted, line_pct=line)).read_bytes())
+    if ok:
+        record.check(found)
+    else:
+        with pytest.raises(record.RecordError, match='withdrawal does not follow|line_pct is not the line'):
+            record.check(found)
+
+
+def test_no_close_goes_back_to_the_old_line(tmp_path):
+    def two(**later):
+        lines = closed(tmp_path, line_pct=-30.0)
+        opened, end = lines[4], lines[-1]
+        start = int((end[2] + timedelta(days=1)).replace(hour=0, minute=0, second=0).timestamp() * 1000)
+        lines.append(('window-open', {**opened[1], 'start_ms': start, 'end_ms': start + windows.FORWARD_DAYS * windows.DAY_MS}, end[2]))
+        lines.append(('window-close', {**{k: v for k, v in end[1].items() if k != 'line_pct'}, 'window': 7, **later},
+                      end[2] + timedelta(days=windows.FORWARD_DAYS + 2)))
+        return record.rows(write(tmp_path, lines, f'{len(later)}.jsonl').read_bytes())
+
+    record.check(two(line_pct=-30.0))
+    with pytest.raises(record.RecordError, match='an earlier close has one'):
+        record.check(two())
 
 
 @pytest.mark.parametrize('kind', ['demotion', 'window-close'])

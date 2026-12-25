@@ -4,4 +4,4 @@
 can look like, ``standard`` holds the rules and ``record`` checks a copy of the record.
 """
 
-__version__ = '3.0.0'
+__version__ = '3.1.0'
