@@ -239,8 +239,9 @@ Holding a position has a cost too. On perpetual markets the two sides pay each o
 the test charges it as it was paid. When the rate is positive, a bet on a rise pays and a bet on a fall
 receives.
 
-**Why it's there.** Many ideas work only until the fees are charged. The second run is for the days
-when real orders get worse prices than the test assumed.
+**Why it's there.** Many ideas lose their profit to fees. The second run asks how the strategy would
+choose and trade if costs were higher from the start. It can pick different settings. A pass leaves
+open how the original trades would fare at worse prices.
 
 <details>
 <summary>Costlier markets and missing payments</summary>
