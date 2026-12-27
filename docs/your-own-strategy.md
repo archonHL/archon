@@ -43,12 +43,12 @@ the answer ends like this:
 
 ```text
 ✗ More than luck
-  Your p-value          0.0213   lower is stronger
+  Your p-value          0.0162   lower is stronger
   Bar after 40 tries    p below 0.00128
-  It would survive      2 tries
+  It would survive      3 tries
 
 ✗ It fails. It is not more than luck.
-  It would pass after 2 tries or fewer. You tried 40.
+  It would pass after 3 tries or fewer. You tried 40.
 ```
 
 ## Make your file

@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -46,11 +47,22 @@ def test_wrong_usage_exits_2(args):
 
 def test_test_exits_0_on_a_pass_and_1_on_a_fail(capsys):
     assert main(['test', STEADY, '--tries', '40']) == 0
-    out = capsys.readouterr().out
-    assert 'Beat what you could hold' in out and 'More than luck' in out and 'It passes.' in out
+    steady = capsys.readouterr().out
+    assert 'Beat what you could hold' in steady and 'More than luck' in steady and 'It passes.' in steady
     assert main(['test', LUCKY, '--tries', '40']) == 1
-    out = capsys.readouterr().out
-    assert 'It fails. It is not more than luck.' in out and 'You tried 40.' in out
+    lucky = capsys.readouterr().out
+    assert 'It fails. It is not more than luck.' in lucky and 'You tried 40.' in lucky
+
+    # Check the published examples against these same calls, including the numbers and line breaks.
+    def lines(text):
+        return '\n'.join(line.strip() for line in text.strip().splitlines())
+
+    for page, answers in [('README.md', [lucky]), ('docs/your-own-strategy.md', [steady, lucky])]:
+        blocks = re.findall(r'^```text\n(.*?)^```', (ROOT / page).read_text(), re.M | re.S)
+        quoted = [block for block in blocks if 'p-value' in block]
+        assert len(quoted) == len(answers), page
+        for block, answer in zip(quoted, answers, strict=True):
+            assert lines(block) in lines(answer), page
 
 
 def test_test_says_why_it_needs_the_tries(capsys):
