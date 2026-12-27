@@ -18,18 +18,24 @@ BAND_MULTIPLE = 1.5
 HALT_DRAWDOWN_PCT = 30.0
 FORWARD_DAYS = 50
 DAY_MS = 86_400_000
-EXTRAS = ('liquid', 'lag', 'shorts', 'sleeves', 'classes', 'store', 'tranches', 'costs')
+EXTRAS = ('liquid', 'lag', 'shorts', 'sleeves', 'classes', 'store', 'tranches', 'costs', 'replay')
+NEW_REPLAY = 5
 
 
-def bound(opened: Mapping) -> int:
-    """The replay number an opening is held to. Openings from before the field existed are replay 1."""
-    if 'replay_version' in opened:
-        version = opened['replay_version']
-        if type(version) is int and version in (1, 2):
-            return version
-    elif type(opened.get('standard_version')) is int and opened['standard_version'] == 1:
-        return 1
-    raise ValueError('missing or unsupported window replay')
+def bound(opened: Mapping, procedure: Mapping | None = None) -> int:
+    """Only the first two replays predate the choice in the strategy's definition."""
+    version = opened.get('replay_version')
+    legacy = opened.get('standard_version')
+    if 'replay_version' not in opened and type(legacy) is int and legacy == 1:
+        version = 1
+    if type(version) is not int or version not in (1, 2, NEW_REPLAY):
+        raise ValueError('missing or unsupported window replay')
+    if procedure is not None:
+        declared = procedure.get('replay', 0)
+        expected = version if version == NEW_REPLAY else 0
+        if type(declared) is not int or declared != expected:
+            raise ValueError('the window replay does not match the registered strategy')
+    return version
 
 
 def width_ms(interval: str) -> int:

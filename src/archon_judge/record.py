@@ -184,7 +184,7 @@ def _stress_drawdown(verdict: Mapping):
 
 def _procedure_hash(procedure: Mapping) -> str:
     defaults = {'markets': [], 'gates': [], 'liquid': {}, 'lag': 0, 'shorts': {}, 'sleeves': [],
-                'classes': [], 'store': '', 'tranches': 0, 'costs': 0}
+                'classes': [], 'store': '', 'tranches': 0, 'costs': 0, 'replay': 0}
 
     def empty(key, value):
         return (type(value) is type(defaults[key]) and value == defaults[key]
@@ -345,8 +345,9 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
         elif kind == 'window-open':
             if r['procedure_hash'] not in registered:
                 raise RecordError(f'{at}: a window on a procedure not registered')
+            procedure = registered[r['procedure_hash']]
             try:
-                windows.bound(r)
+                windows.bound(r, procedure)
             except ValueError as exc:
                 raise RecordError(f'{at}: {exc}') from exc
             if any(w['procedure_hash'] == r['procedure_hash'] for w in opened.values()):
@@ -359,7 +360,6 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
                 raise RecordError(f'{at}: a window not {windows.FORWARD_DAYS} days long')
             if _ms(r['written_utc']) >= r['start_ms']:
                 raise RecordError(f'{at}: a window written after its first bar')
-            procedure = registered[r['procedure_hash']]
             if procedure is not None:
                 try:
                     windows.check_cell(procedure, r['cell'])

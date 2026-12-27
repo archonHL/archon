@@ -246,8 +246,9 @@ rule being broken.
 
 - `start_ms` and `end_ms` are whole milliseconds, exactly 50 days apart, and `written_utc` is
   before the start.
-- `replay_version` is the whole number 1 or 2. If the field is missing, only `standard_version` 1 is
-  accepted, and it means 1.
+- `replay_version` is the whole number 1, 2 or 5. When the strategy definition is present,
+  replay 5 must match its `replay` field. The earlier two versions apply to definitions
+  that leave it out or set it to zero. A missing `replay_version` requires `standard_version` 1 and means 1.
 - If the registration includes the definition, the setting has to be one of its listed settings, with one
   for each part of a combined strategy. The start has to be the next close of the strategy's price bars.
 - A setting matches by value, so `1` and `1.0` are the same here and `true` is neither.

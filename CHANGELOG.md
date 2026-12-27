@@ -1,5 +1,10 @@
 # What's new
 
+## 3.2.0 · Check which rules a live trial follows
+
+- **`verify` reads replay 5.** When a record includes the strategy definition, the trial must follow
+  the replay that strategy chose. Earlier trials keep their original rules and fingerprints.
+
 ## 3.1.1 · Check each market has its own returns
 
 The judge now flags a rescaled copy of a benchmark in your file. Previously, rounding could let it

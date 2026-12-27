@@ -256,7 +256,7 @@ def test_equivalent_nested_producer_definitions_keep_the_same_identity(tmp_path,
                 doc.pop('gates')
             elif style == 'expanded':
                 for key, value in {'liquid': {}, 'lag': 0, 'shorts': {}, 'sleeves': [],
-                                   'classes': [], 'store': '', 'tranches': 0, 'costs': 0}.items():
+                                   'classes': [], 'store': '', 'tranches': 0, 'costs': 0, 'replay': 0}.items():
                     doc.setdefault(key, value)
     path = write_definition_record(tmp_path, lines, whole)
     found = record.rows(path.read_bytes())
@@ -268,7 +268,7 @@ def test_equivalent_nested_producer_definitions_keep_the_same_identity(tmp_path,
 @pytest.mark.parametrize('where', ['register', 'verdict'])
 @pytest.mark.parametrize('field,value', [('markets', False), ('gates', None), ('liquid', []), ('lag', False),
                                         ('shorts', []), ('sleeves', {}), ('classes', None), ('store', []),
-                                        ('tranches', 0.0), ('costs', False)])
+                                        ('tranches', 0.0), ('costs', False), ('replay', False)])
 def test_wrong_typed_empty_fields_cannot_disappear_from_a_supplied_definition(tmp_path, where, field, value):
     lines, whole = definition_lines(tmp_path)
     doc = (lines[1][1] if where == 'register' else lines[3][1]['verdict'])['procedure']
@@ -676,7 +676,7 @@ def test_a_verdict_cannot_contradict_its_recorded_identity(tmp_path, claim, with
 
 @pytest.mark.parametrize('binding,expected', [
     ({'replay_version': 1}, 1), ({'replay_version': 2}, 2), ({'standard_version': 1}, 1),
-    ({'standard_version': 1, 'replay_version': 2}, 2),
+    ({'standard_version': 1, 'replay_version': 2}, 2), ({'replay_version': 5}, 5),
 ])
 def test_a_closed_window_keeps_its_recorded_replay(tmp_path, binding, expected):
     lines = closed(tmp_path)
@@ -703,6 +703,19 @@ def test_a_rewritten_chain_cannot_use_an_unsupported_replay(tmp_path, capsys, bi
     assert main(['verify', str(path)]) == 1
     said = capsys.readouterr()
     assert not said.out and 'record 5' in said.err and 'window replay' in said.err
+
+
+@pytest.mark.parametrize('declared, version, valid', [
+    (None, 1, True), (None, 2, True), (None, 5, False),
+    (5, 1, False), (5, 2, False), (5, 5, True), (5.0, 5, False),
+])
+def test_the_window_matches_the_registered_replay(tmp_path, declared, version, valid):
+    rows = record.rows(write(tmp_path, registered_window(declared, version)).read_bytes())
+    if valid:
+        assert record.check(rows)['windows_open'] == 1
+    else:
+        with pytest.raises(record.RecordError, match='window replay'):
+            record.check(rows)
 
 
 def test_an_opening_cannot_supply_two_replay_numbers(tmp_path):
@@ -1132,16 +1145,22 @@ def test_a_window_is_scored_against_its_procedure_s_latest_verdict(tmp_path):
         record.check(record.rows(write(tmp_path, closed(tmp_path, verdict_seq=None)).read_bytes()))
 
 
-def unscored(tmp_path, stalled):
-    lines, whole = definition_lines(tmp_path)
-    lines[1][1]['procedure'].update(grid=[{}], interval='4h')
-    digest = record._procedure_hash(lines[1][1]['procedure'])
-    for _, body, _ in lines[1:]:
-        body['procedure_hash'] = digest
-    lines = lines[:2]
+def registered_window(declared=None, version=2):
+    procedure = copy.deepcopy(DEFINITION)
+    procedure.update(grid=[{}], interval='4h')
+    if declared is not None:
+        procedure['replay'] = declared
+    digest = record._procedure_hash(procedure)
     start, end = windows.opening(int(OPENED.timestamp() * 1000), BAR)
-    opening = dict(procedure_hash=digest, venue=STORE, replay_version=2, start_ms=start, end_ms=end, cell={})
-    lines.append(('window-open', opening, OPENED))
+    opening = dict(procedure_hash=digest, venue=STORE, replay_version=version, start_ms=start, end_ms=end, cell={})
+    return [('genesis', {'prior_groups': {}}, OPENED),
+            ('register', {'procedure_hash': digest, 'procedure': procedure}, OPENED),
+            ('window-open', opening, OPENED)]
+
+
+def unscored(tmp_path, stalled):
+    lines = registered_window()
+    end, digest = lines[-1][1]['end_ms'], lines[-1][1]['procedure_hash']
     deadline = datetime.fromtimestamp(end / 1000, timezone.utc) + timedelta(days=windows.INPUT_GRACE_DAYS)
     lines.append(('window-unscored', {'window': 3, 'procedure_hash': digest, 'stalled_inputs': stalled(end)},
                   deadline))
