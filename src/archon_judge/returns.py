@@ -9,7 +9,7 @@ the strategy was never tuned on.
 
 Each series is a list of simple daily returns over the same days: 0.012 is a gain of 1.2%.
 
-The luck test runs twice, on log returns as the desk's does and on simple ones, and the weaker answer counts. In log
+The luck test fits simple returns, just as the desk does. In log
 returns a mix set back to fixed shares gains a little on its parts every day, which would read as skill.
 """
 from __future__ import annotations
@@ -48,7 +48,7 @@ def judge(strategy: Sequence[float], bitcoin: Sequence[float], sp500: Sequence[f
         raise ValueError('every series needs the same number of days')
     if days < MIN_DAYS:
         raise ValueError(f'{days} days are too few to judge; give at least {MIN_DAYS}')
-    logs, simple = {}, {}
+    logs = {}
     for name, series in given.items():
         if not all(math.isfinite(r) and r > -1 for r in series):
             raise ValueError(f'every return in {name} has to be a number above -1, which is -100%')
@@ -57,14 +57,13 @@ def judge(strategy: Sequence[float], bitcoin: Sequence[float], sp500: Sequence[f
             raise ValueError(f'{name} moves {size:.0%} on an average day; if you meant percent, add a % sign to each value')
         if name in ('bitcoin', 'sp500') and max(series) == min(series):
             raise ValueError(f'{name} never moves; give it its own returns')
-        logs[name], simple[name] = [math.log1p(r) for r in series], list(series)
+        logs[name] = [math.log1p(r) for r in series]
     if high_cost is not None and math.fsum(logs[HIGH_COST]) > math.fsum(logs['strategy']):
         raise ValueError(f'{HIGH_COST} makes more than strategy; higher costs can only take away')
 
     factors = [logs['bitcoin'], logs['sp500']]
     try:
-        p = max(standard.alpha_p(logs['strategy'], factors),
-                standard.alpha_p(simple['strategy'], [simple['bitcoin'], simple['sp500']], math.expm1(standard.CASH_DAY)))
+        p = standard.alpha_p(logs['strategy'], factors)
     except ZeroDivisionError:
         raise ValueError('bitcoin and sp500 move as one; give each its own returns') from None
     cash = math.expm1(standard.CASH_DAY * days) * 100

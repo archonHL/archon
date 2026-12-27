@@ -127,8 +127,9 @@ run `archon-judge luck`. ([How to run the commands](README.md#run-the-commands).
 <details>
 <summary>The luck test, exactly</summary>
 
-The strategy's daily log return $`r_d`$ runs from UTC midnight to UTC midnight, at the lower of the two
-[cost levels](#costs). Take a day of cash $`c`$ off every series, then fit by ordinary least squares:
+The strategy's day runs from UTC midnight to UTC midnight, at the lower of the two [cost levels](#costs).
+For this test use simple returns for the strategy, Bitcoin, the S&P 500 and cash. Convert each stored log
+return $`z`$ to $`e^z - 1`$. Take a day of cash off every series, then fit by ordinary least squares:
 
 ```math
 r_d - c = \alpha + \beta_B (b_d - c) + \beta_S (x_d - c) + \varepsilon_d
@@ -145,9 +146,8 @@ p = 1 - \Phi\left( \frac{\hat\alpha}{\mathrm{SE}} \right)
   error and never narrow it.
 - $`\Phi`$ is the normal distribution.
 - With fewer than five days, or a series that never moves, the p-value is 1.
-- Log returns give a mix that's set back to fixed shares a small gain of its own. `archon-judge test`
-  [runs the test on simple returns too](your-own-strategy.md#use-it-from-python), so a plain mix can't pass
-  as skill.
+- Version 2 used log returns. They give a mix set back to fixed shares a small gain of its own. Version 3
+  uses simple returns so that gain doesn't pass as skill. If only rounding error remains, the p-value is 1.
 
 S2 passes when $`p`$ is below the Sidak cut for $`N`$ tries:
 

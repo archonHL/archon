@@ -256,7 +256,7 @@ def _demo_lines() -> tuple[list[tuple[str, dict]], bytes]:
         levels[str(fee)] = {'return_pct': standard.return_pct(curve), 'drawdown_pct': standard.drawdown_pct(curve),
                             'cash_return_pct': math.expm1(standard.CASH_DAY * len(book)) * 100}
     p, n = standard.alpha_p(book, [btc, spx]), 3
-    doc = {'standard_version': 2, 'levels': levels, 'r1': standard.r1(levels, mix), 's2': {'psr_p': p},
+    doc = {'standard_version': 3, 'levels': levels, 'r1': standard.r1(levels, mix), 's2': {'psr_p': p},
            'benchmarks': {'mix': mix}}
     whole = json.dumps({**doc, 'daily_book': dict(enumerate(book)), 'daily_btc': dict(enumerate(btc)),
                         'daily_spx': dict(enumerate(spx))}, sort_keys=True).encode()

@@ -283,8 +283,9 @@ def s2_p(doc: Mapping) -> float:
     days = sorted(doc['daily_book'], key=int)
     if any(sorted(doc[k], key=int) != days for k in ('daily_btc', 'daily_spx')):
         return 1.0
-    return standard.alpha_p([doc['daily_book'][d] for d in days],
-                            [[doc['daily_btc'][d] for d in days], [doc['daily_spx'][d] for d in days]])
+    factors = [[doc[key][d] for d in days] for key in ('daily_btc', 'daily_spx')]
+    test = standard._alpha_test(factors, len(days), version_2=doc['standard_version'] == 2)
+    return test([doc['daily_book'][d] for d in days])
 
 
 def _neff(store: str, prior: Mapping, tried: Mapping) -> int:

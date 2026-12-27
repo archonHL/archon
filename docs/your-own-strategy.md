@@ -158,10 +158,8 @@ code 0 for a pass, 1 for a fail and 2 when it can't use the file or the options.
 - It runs the same functions the record is checked with: [`standard.mix`](../src/archon_judge/standard.py),
   `standard.r1`, `standard.alpha_p` and `standard.sidak`. The definitions are on
   [the rules page](standard.md).
-- Your returns are turned into daily log returns first, as the desk's are.
-- The luck test then runs a second time on the returns as you wrote them, and the weaker answer counts. In log
-  returns, a mix that's set back to fixed shares gains a little on its parts every day. The second run keeps that
-  from passing as skill.
+- The desk stores log returns but fits the luck test on simple returns, the kind you give it. That keeps the
+  gain from setting a mix back to fixed shares every day from passing as skill.
 - Without `strategy_high_cost`, "beat what you could hold" is checked at one cost level instead of two. The
   luck test always uses the `strategy` column.
 - Your worst fall is read once a day. The desk reads it at every close a strategy trades on, so it can come

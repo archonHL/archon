@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import json
+import math
 import random
 from datetime import datetime, timedelta, timezone
 
@@ -109,7 +110,8 @@ def version_2_line(tmp_path, n: int, *, btc_days=500):
     levels = {str(fee): {'return_pct': 300.0, 'drawdown_pct': -20.0, 'cash_return_pct': 5.5,
                          'hold': {'return_pct': 25.0, 'drawdown_pct': -40.0}}
               for fee in (standard.FEE_BPS, standard.STRESS_FEE_BPS)}
-    p, cut, mix = standard.alpha_p(book, [btc, spx]), standard.sidak(n), standard.mix(btc, spx)
+    p = standard._alpha_test([btc, spx], len(book), version_2=True)(book)
+    cut, mix = standard.sidak(n), standard.mix(btc, spx)
     doc = {'standard_version': 2, 'levels': levels, 's2': {'psr_p': p}, 'benchmarks': {'mix': mix}}
     whole = json.dumps({**doc, 'daily_book': {str(i): x for i, x in enumerate(book)},
                         'daily_btc': {str(i): x for i, x in enumerate(btc[:btc_days])},
@@ -610,6 +612,17 @@ def test_a_rehashed_whole_verdict_cannot_repeat_a_series_or_day(tmp_path, capsys
     assert main(['verify', str(path)]) == 1
     said = capsys.readouterr()
     assert not said.out and 'record 4' in said.err and 'unique keys' in said.err and 'Traceback' not in said.err
+
+
+def test_the_same_daily_mix_passes_only_under_the_old_log_rule():
+    rng = random.Random(3048)
+    btc = {str(i): rng.gauss(0, 0.04) for i in range(721)}
+    spx = {day: rng.gauss(0, 0.012) if int(day) % 7 < 5 else 0.0 for day in btc}
+    book = {day: math.log(0.6 * math.exp(btc[day]) + 0.25 * math.exp(spx[day]) + 0.15 * math.exp(standard.CASH_DAY))
+            for day in btc}
+    series = {'daily_book': book, 'daily_btc': btc, 'daily_spx': spx}
+    assert record.s2_p(dict(series, standard_version=2)) < standard.sidak(1000)
+    assert record.s2_p(dict(series, standard_version=3)) == 1.0
 
 
 def test_a_verdict_since_2026_11_21_is_checked_on_its_mix_and_alpha(tmp_path):

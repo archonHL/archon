@@ -100,7 +100,8 @@ assert standard.r1(body["levels"], mix) == result["r1"]
 print(record.check(rows, root / "verdicts"))
 ```
 
-The mix, the p-value and both decisions match the record. The last line runs the full check, which finds one
+The mix, the p-value and both decisions match this version 3 verdict. For older verdicts, use `record.s2_p(body)`
+to apply the luck test in force when they were written. The last line runs the full check, which finds one
 verdict and one open trial.
 
 One thing is taken on trust: that the daily returns are what the strategy really made at each cost. To check that

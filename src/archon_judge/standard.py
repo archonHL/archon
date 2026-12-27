@@ -88,31 +88,34 @@ def _inverse(m: list[list[float]]) -> list[list[float]]:
     return [row[k:] for row in a]
 
 
-def alpha_p(book: Sequence[float], factors: Sequence[Sequence[float]], cash: float = CASH_DAY) -> float:
+def alpha_p(book: Sequence[float], factors: Sequence[Sequence[float]]) -> float:
     """More than luck (S2): the one-sided p-value that a book's alpha over cash and ``factors`` is not above zero.
 
-    ``book`` and each factor (Bitcoin, the S&P 500) are daily log returns over the same days. The book's return less
-    cash is regressed on each factor's less cash, and the intercept is the alpha. Its standard error is the larger of
+    ``book`` and each factor (Bitcoin, the S&P 500) are daily log returns over the same days. Converted to simple returns,
+    the book less cash is regressed on each factor's less cash, and the intercept is the alpha. Its standard error is the larger of
     Newey and West's (Bartlett weights, ``nw_lags``) and the iid one. Fewer than two days more than the regressors, or
     a book or factor that never moves, proves nothing and returns 1. So does a book the factors explain to the last
-    digit, where only rounding is left to test. For simple returns, give a day of ``cash`` as one too.
+    digit, where only rounding is left to test.
     """
-    return _alpha_test(factors, len(book), cash)(book)
+    return _alpha_test(factors, len(book))(book)
 
 
-def _alpha_test(factors: Sequence[Sequence[float]], n: int, cash: float = CASH_DAY) -> Callable[[Sequence[float]], float]:
+def _alpha_test(factors: Sequence[Sequence[float]], n: int, *, version_2: bool = False) -> Callable[[Sequence[float]], float]:
     """``alpha_p`` for many books of ``n`` days against the same factors: the shared matrix is inverted once."""
     k = len(factors) + 1
     if n <= k + 1 or any(max(f) == min(f) for f in factors):
         return lambda book: 1.0
-    rows = [[1.0, *(f[i] - cash for f in factors)] for i in range(n)]
+    # The record stores logs. Only version 2 fitted them directly.
+    convert = (lambda r: r) if version_2 else math.expm1
+    cash = convert(CASH_DAY)
+    rows = [[1.0, *(convert(f[i]) - cash for f in factors)] for i in range(n)]
     inv = _inverse([[math.fsum(r[a] * r[b] for r in rows) for b in range(k)] for a in range(k)])
     lags = nw_lags(n)
 
     def test(book: Sequence[float]) -> float:
         if max(book) == min(book):
             return 1.0
-        y = [b - cash for b in book]
+        y = [convert(b) - cash for b in book]
         xy = [math.fsum(r[b] * v for r, v in zip(rows, y)) for b in range(k)]
         coef = [math.fsum(inv[a][b] * xy[b] for b in range(k)) for a in range(k)]
         e = [v - math.fsum(c * x for c, x in zip(coef, r)) for r, v in zip(rows, y)]

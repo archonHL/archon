@@ -64,8 +64,7 @@ def test_the_verdict_is_the_standard_s_own_maths():
     (mine, bitcoin, sp500), high = columns('steady')
     verdict = returns.judge(mine, bitcoin, sp500, 40, high)
     logs = [[math.log1p(r) for r in series] for series in (mine, bitcoin, sp500)]
-    assert verdict['more_than_luck']['p'] == max(
-        standard.alpha_p(logs[0], logs[1:]), standard.alpha_p(mine, [bitcoin, sp500], math.expm1(standard.CASH_DAY)))
+    assert verdict['more_than_luck']['p'] == standard.alpha_p(logs[0], logs[1:])
     assert verdict['more_than_luck']['bar'] == standard.sidak(40)
     assert verdict['beat_what_you_could_hold']['mix'] == standard.mix(*logs[1:])
     assert verdict['beat_what_you_could_hold']['strategy']['return_pct'] == pytest.approx(
@@ -88,7 +87,7 @@ def test_a_mix_of_bitcoin_and_stocks_is_not_skill(days):
     assert not luck['passes'] and luck['p'] > 0.2
     if days < 30:
         logs = [[math.log1p(r) for r in series] for series in (made, bitcoin, sp500)]
-        assert standard.alpha_p(logs[0], logs[1:]) < standard.sidak(1_000_000)
+        assert standard._alpha_test(logs[1:], len(made), version_2=True)(logs[0]) < standard.sidak(1_000_000)
 
 
 def test_holding_the_market_itself_is_not_skill():
