@@ -74,6 +74,8 @@ date,strategy,bitcoin,sp500
 - **Need prices?** [FRED](https://fred.stlouisfed.org) has free daily closes for both, as `CBBTCUSD` and `SP500`.
 - **Going from account values?** A day's return is today's value divided by yesterday's, minus 1.
 - **Use the same clock for every column.** Archon ends each day at midnight UTC.
+- **Use each market's own returns.** The judge rejects a copy of the other market, even if you
+  multiply every return by the same number or add the same amount each day.
 - **Give it at least 180 days.** More is better. A short history can't say much about luck.
 
 If something in the file is off, the command names the line and the column.

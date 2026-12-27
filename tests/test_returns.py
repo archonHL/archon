@@ -144,6 +144,24 @@ def test_judge_refuses_two_markets_that_are_one():
         returns.judge([0.02, -0.01] * 100, moves, moves, 1)
 
 
+@pytest.mark.parametrize('scale,shift', [(-1, 0), (0.25, 0), (0.4, 0.002), (0.001, 0.002)])
+def test_judge_refuses_a_rescaled_benchmark(scale, shift):
+    moves = [(i % 11 - 5) * 0.005 for i in range(200)]
+    copy = [scale * r + shift for r in moves]
+    with pytest.raises(ValueError, match='move as one'):
+        returns.judge([0.02, -0.01] * 100, moves, copy, 1)
+    with pytest.raises(ValueError, match='move as one'):
+        returns.judge([0.02, -0.01] * 100, copy, moves, 1)
+
+
+def test_a_market_with_one_distinct_move_is_still_a_second_benchmark():
+    moves = [0.01, -0.01, 0.02, 0.005] * 50
+    other = [r / 4 for r in moves]
+    other[-1] += 0.0001
+    result = returns.judge([0.02, -0.01] * 100, moves, other, 1)
+    assert result['days'] == len(moves)
+
+
 def table(rows: int = 200) -> list[str]:
     start = date(2025, 1, 1)
     return [HEADER, *(f'{start + timedelta(days=i)},0.00{i % 7},-0.00{i % 5},0.00{i % 3}' for i in range(rows))]

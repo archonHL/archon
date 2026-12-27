@@ -31,6 +31,20 @@ HIGH_COST = 'strategy_high_cost'
 REQUIRED = ('date', 'strategy', 'bitcoin', 'sp500')
 
 
+def _same_moves(bitcoin: Sequence[float], sp500: Sequence[float]) -> bool:
+    """A change of scale or a constant shift still gives the regression only one market."""
+    low, a = min(zip(bitcoin, sp500))
+    high, b = max(zip(bitcoin, sp500))
+    if a == b:  # Both columns vary. A horizontal line cannot contain all the observations.
+        return False
+    # Compare positions between the two extreme Bitcoin days. Measure rounding in the original
+    # columns as a shift can leave the daily range small next to the values being subtracted.
+    dx = max(math.ulp(low), math.ulp(high)) / (high - low)
+    dy = max(math.ulp(a), math.ulp(b)) / abs(b - a)
+    return all(abs((x - low) / (high - low) - (y - a) / (b - a)) <= 4 * (dx + dy)
+               for x, y in zip(bitcoin, sp500))
+
+
 def judge(strategy: Sequence[float], bitcoin: Sequence[float], sp500: Sequence[float], tries: int,
           high_cost: Sequence[float] | None = None) -> dict:
     """The verdict on ``strategy`` after ``tries`` tries, as a plain dict.
@@ -61,11 +75,14 @@ def judge(strategy: Sequence[float], bitcoin: Sequence[float], sp500: Sequence[f
     if high_cost is not None and math.fsum(logs[HIGH_COST]) > math.fsum(logs['strategy']):
         raise ValueError(f'{HIGH_COST} makes more than strategy; higher costs can only take away')
 
+    same_market = 'bitcoin and sp500 move as one. Give each its own returns.'
+    if _same_moves(bitcoin, sp500):
+        raise ValueError(same_market)
     factors = [logs['bitcoin'], logs['sp500']]
     try:
         p = standard.alpha_p(logs['strategy'], factors)
     except ZeroDivisionError:
-        raise ValueError('bitcoin and sp500 move as one; give each its own returns') from None
+        raise ValueError(same_market) from None
     cash = math.expm1(standard.CASH_DAY * days) * 100
 
     def level(series: list[float]) -> dict:

@@ -1,5 +1,10 @@
 # What's new
 
+## 3.1.1 · Check each market has its own returns
+
+The judge now flags a rescaled copy of a benchmark in your file. Previously, rounding could let it
+report a verdict from just one market. The checks on archived records are unchanged.
+
 ## 3.1.0 · A live trial allows for a bad stretch
 
 - **A live trial withdraws a strategy at 1.5 times its tested worst fall**, and no deeper than 30% unless the test fell
