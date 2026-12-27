@@ -119,7 +119,7 @@ def _alpha_test(factors: Sequence[Sequence[float]], n: int, *, version_2: bool =
         xy = [math.fsum(r[b] * v for r, v in zip(rows, y)) for b in range(k)]
         coef = [math.fsum(inv[a][b] * xy[b] for b in range(k)) for a in range(k)]
         e = [v - math.fsum(c * x for c, x in zip(coef, r)) for r, v in zip(rows, y)]
-        if math.fsum(r * r for r in e) <= 1e-18 * math.fsum(v * v for v in y):
+        if not version_2 and math.fsum(r * r for r in e) <= 1e-18 * math.fsum(v * v for v in y):
             return 1.0
         z = [res * math.fsum(w * x for w, x in zip(inv[0], r)) for r, res in zip(rows, e)]  # each day's part of the error
         nw = math.fsum(v * v for v in z) + 2 * math.fsum(

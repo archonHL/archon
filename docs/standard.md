@@ -147,7 +147,8 @@ p = 1 - \Phi\left( \frac{\hat\alpha}{\mathrm{SE}} \right)
 - $`\Phi`$ is the normal distribution.
 - With fewer than five days, or a series that never moves, the p-value is 1.
 - Version 2 used log returns. They give a mix set back to fixed shares a small gain of its own. Version 3
-  uses simple returns so that gain doesn't pass as skill. If only rounding error remains, the p-value is 1.
+  uses simple returns so that gain doesn't pass as skill. Version 3 also gives a p-value of 1 when only
+  rounding error remains. The check on a version 2 record keeps its original regression.
 
 S2 passes when $`p`$ is below the Sidak cut for $`N`$ tries:
 

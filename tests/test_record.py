@@ -614,6 +614,15 @@ def test_a_rehashed_whole_verdict_cannot_repeat_a_series_or_day(tmp_path, capsys
     assert not said.out and 'record 4' in said.err and 'unique keys' in said.err and 'Traceback' not in said.err
 
 
+def test_the_rounding_rule_does_not_change_a_historical_log_regression():
+    rng = random.Random(42)
+    btc = {str(i): rng.gauss(0, .04) for i in range(100)}
+    spx = {day: rng.gauss(0, .01) for day in btc}
+    cash = standard.CASH_DAY
+    book = {d: cash + .001 + .5 * (btc[d] - cash) + .2 * (spx[d] - cash) + 1e-13 * (-1) ** int(d) for d in btc}
+    assert record.s2_p({'standard_version': 2, 'daily_book': book, 'daily_btc': btc, 'daily_spx': spx}) == 0.
+
+
 def test_the_same_daily_mix_passes_only_under_the_old_log_rule():
     rng = random.Random(3048)
     btc = {str(i): rng.gauss(0, 0.04) for i in range(721)}
