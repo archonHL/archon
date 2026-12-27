@@ -96,12 +96,13 @@ def judge(strategy: Sequence[float], bitcoin: Sequence[float], sp500: Sequence[f
     at_high = level(logs[HIGH_COST]) if high_cost is not None else None
     mix = standard.mix(*factors)
     beat = standard.r1({str(standard.FEE_BPS): at_cost, str(standard.STRESS_FEE_BPS): at_high or at_cost}, mix)
-    bar = standard.sidak(tries)
-    return {'days': days, 'tries': tries, 'passes': beat and p < bar,
+    limit = survives(p)
+    passed = tries <= limit
+    return {'days': days, 'tries': tries, 'passes': beat and passed,
             'beat_what_you_could_hold': {
                 'passes': beat, 'costs_checked': 2 if at_high else 1, 'strategy': at_cost, 'high_cost': at_high,
                 'mix': mix, 'cash_return_pct': cash, 'deepest_fall_allowed_pct': standard.MIX_FALL * mix['drawdown_pct']},
-            'more_than_luck': {'passes': p < bar, 'p': p, 'bar': bar, 'survives_tries': survives(p)}}
+            'more_than_luck': {'passes': passed, 'p': p, 'bar': standard.sidak(tries), 'survives_tries': limit}}
 
 
 def survives(p: float) -> int:
@@ -109,9 +110,7 @@ def survives(p: float) -> int:
     and never more than ``MAX_TRIES``."""
     if not p < standard.sidak(1):
         return 0
-    if p <= standard.sidak(MAX_TRIES):
-        return MAX_TRIES
-    low, high = 1, MAX_TRIES  # sidak(low) > p >= sidak(high)
+    low, high = 1, MAX_TRIES + 1  # last known pass and first failure or one past the cap
     while high - low > 1:
         middle = (low + high) // 2
         low, high = (middle, high) if standard.sidak(middle) > p else (low, middle)

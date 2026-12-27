@@ -108,7 +108,7 @@ def test_a_column_that_cannot_be_right_is_refused(change, said):
         returns.judge(given['strategy'], given['bitcoin'], given['sp500'], 40, given[returns.HIGH_COST])
 
 
-@pytest.mark.parametrize('p', [0.049, 0.01, 0.00025, 3e-7])
+@pytest.mark.parametrize('p', [0.049, 0.01, 0.00025, 3e-7, standard.sidak(returns.MAX_TRIES)])
 def test_the_tries_a_p_value_survives_is_the_last_bar_above_it(p):
     n = returns.survives(p)
     assert standard.sidak(n) > p >= standard.sidak(n + 1)
@@ -117,6 +117,20 @@ def test_the_tries_a_p_value_survives_is_the_last_bar_above_it(p):
 def test_survives_at_the_ends():
     assert returns.survives(0.051) == returns.survives(1.0) == 0
     assert returns.survives(0.0) == returns.MAX_TRIES
+
+
+def test_the_largest_allowed_try_count_obeys_the_same_strict_bar(monkeypatch, capsys):
+    limit = returns.MAX_TRIES
+    bar = standard.sidak(limit)
+    series, _ = columns('steady')
+    for p in (bar, math.nextafter(bar, 0.0)):
+        monkeypatch.setattr(standard, 'alpha_p', lambda *_: p)
+        verdict = returns.judge(*series, tries=limit)
+        luck = verdict['more_than_luck']
+        assert verdict['passes'] == luck['passes'] == (p < bar)
+        assert (luck['survives_tries'] == limit) == (p < bar)
+    assert main(['test', str(EXAMPLES / 'steady.csv'), '--tries', str(limit)]) == 0
+    assert f'at least {limit:,} tries' in capsys.readouterr().out
 
 
 def test_the_higher_cost_can_fail_the_first_rule():

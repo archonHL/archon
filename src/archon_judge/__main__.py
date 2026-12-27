@@ -166,7 +166,7 @@ def show_test(path: Path, tries: int, as_json: bool) -> int:
     _row(f'Bar after {_count(tries, "try", "tries")}', f'p below {_p(luck_["bar"])}')
     n = luck_['survives_tries']
     _row('It would survive', 'no number of tries' if n == 0 else
-         f'over {returns.MAX_TRIES:,} tries' if n == returns.MAX_TRIES else _count(n, 'try', 'tries'))
+         f'at least {returns.MAX_TRIES:,} tries' if n == returns.MAX_TRIES else _count(n, 'try', 'tries'))
 
     failed = [title for title, rule in (('it did not beat what you could hold', beat), ('it is not more than luck', luck_))
               if not rule['passes']]
