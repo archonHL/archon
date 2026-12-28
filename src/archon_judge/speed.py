@@ -6,10 +6,11 @@ import json
 import platform
 from statistics import median
 from time import perf_counter_ns
+from types import SimpleNamespace
 
 import numpy as np
 
-from . import __version__
+from . import __version__, market
 from .market import _path as reference
 
 # Example lengths for the timing fixture, unrelated to the settings of any trial.
@@ -47,8 +48,8 @@ def _run(function, cases):
         yield result.astype('<f8', copy=False).tobytes()
 
 
-def _time(cases, candidate, repeats):
-    expected = list(_run(reference, cases))
+def _time(cases, candidate, repeats, run=_run, baseline=reference):
+    expected = list(run(baseline, cases))
     count = sum(map(len, expected)) // 8
     if not count:
         raise ValueError(f'at least one market needs more than {START} prices')
@@ -58,15 +59,15 @@ def _time(cases, candidate, repeats):
             if row != wanted:
                 raise ValueError(f'{cases[index][0]} differs on path {index}')
 
-    runs = {'reference': reference}
+    runs = {'reference': baseline}
     if candidate is not None:
-        check(_run(candidate, cases))
+        check(run(candidate, cases))
         runs['candidate'] = candidate
     samples = {key: [] for key in runs}
     for turn in range(repeats):
         for key in (reversed(runs) if turn % 2 else runs):
             begin = perf_counter_ns()
-            rows = list(_run(runs[key], cases))
+            rows = list(run(runs[key], cases))
             samples[key].append(perf_counter_ns() - begin)
             check(rows)
             del rows
@@ -77,7 +78,69 @@ def _time(cases, candidate, repeats):
                 wall_ns=samples, median_ns={key: median(times) for key, times in samples.items()})
 
 
-def benchmark(candidate=None, *, markets=None, repeats=5):
+def _panel_fixture():
+    # Staggered listings, a missing close and a reference market between the two others.
+    i = np.arange(64)
+    close = np.column_stack((90. + i * 7 % 17, 100. + i * 5 % 13, 80. + i * 3 % 11))
+    close[:4, 0] = close[-3:, 2] = np.nan
+    close[13::17, 0] *= 1.5
+    close[24::19, 1] *= 1.75
+    close[19::13, 2] *= 1.5
+    close[24, 0] = close[23, 0]
+    traded = np.isfinite(close)
+    traded[24, 0] = False
+    return SimpleNamespace(interval='1d', names=('A', 'BTC', 'B'), close=close, first=[4, 0, 0],
+                           last=[63, 63, 60], funded=[4, 0, 11], observed=traded, trading=traded)
+
+
+def panel_reference(proc, params, data):
+    """Raw long price signals, before eligibility filters, execution and costs."""
+    return market.RULES.get(proc.family, market.market_exposure)(proc, params, data)
+
+
+def _panel_time(panel, candidate, repeats):
+    # These examples read aligned closes. Reversing prices cannot stand in for a short burst.
+    examples = [('burst', dict(k=1.25, hold=3, z_days=5, trigger=t)) for t in ('own', 'btc', 'either')]
+    examples.extend([('hold', dict(n=3)),
+                     ('revert', dict(stretch='z', scope='relative', n=6, entry=.75, exit=.25, hold=4))])
+    warm_days = 7
+    rows, cols = panel.close.shape
+    if not rows or not cols or len(panel.names) != cols or panel.names.count('BTC') != 1:
+        raise ValueError('the panel needs aligned markets including BTC')
+    names = tuple('BTC' if name == 'BTC' else str(i) for i, name in enumerate(panel.names))
+    digest = hashlib.sha256(json.dumps([examples, warm_days, panel.interval, names, rows]).encode())
+    # Copy only what the price rules need. Use new views of immutable bytes for every call.
+    inputs = {}
+    for key, kind, shape in (('close', '<f8', (rows, cols)), ('first', '<i8', (cols,)),
+                             ('last', '<i8', (cols,)), ('funded', '<i8', (cols,)),
+                             ('observed', '?', (rows, cols)), ('trading', '?', (rows, cols))):
+        value = getattr(panel, key)
+        if value is None and kind == '?':
+            digest.update(b'0')
+            inputs[key] = None
+            continue
+        data = np.asarray(value, dtype=kind)
+        if data.shape != shape:
+            raise ValueError(f'bad {key} shape')
+        raw = data.tobytes()
+        digest.update(b'1')
+        digest.update(raw)
+        inputs[key] = np.frombuffer(raw, dtype=kind).reshape(shape)
+
+    def run(function, cases):
+        for name, params in cases:
+            proc = market.Procedure(name, panel.interval, (params.copy(),), 'calmar', {'kind': 'equal'}, warm_days, 'long')
+            data = SimpleNamespace(names=names, venue='hyperliquid',
+                                   **{k: None if v is None else v.view() for k, v in inputs.items()})
+            result = np.asarray(function(proc, params.copy(), data))
+            if result.dtype != np.float64 or result.shape != (rows, cols):
+                raise ValueError(f'{name} needs one float64 per panel cell')
+            yield result.astype('<f8', copy=False).tobytes()
+
+    return dict(input_sha256=digest.hexdigest(), **_time(examples, candidate, repeats, run, panel_reference))
+
+
+def benchmark(candidate=None, *, markets=None, repeats=5, panel=None, panel_candidate=None):
     """Run the fixture first, then any supplied market histories. A miss returns no timing report."""
     if type(repeats) is not int or repeats < 1:
         raise ValueError('repeats must be a positive integer')
@@ -91,4 +154,7 @@ def benchmark(candidate=None, *, markets=None, repeats=5):
                   system=platform.system(), machine=platform.machine(), fixture=run(_fixture()))
     if markets is not None:
         report['supplied'] = run(markets)
+    report['panel_fixture'] = _panel_time(_panel_fixture(), panel_candidate, repeats)
+    if panel is not None:
+        report['panel_supplied'] = _panel_time(panel, panel_candidate, repeats)
     return report

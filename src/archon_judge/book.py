@@ -93,7 +93,7 @@ def _trade(held, wanted, live, fees):
     return [x / low for x in orders(low)], low
 
 
-def _curve(bars, posts, fees):
+def _curve(bars, posts, fees, require_valued):
     zero = [0.0] * len(fees)
     held, target, requested = zero, zero, zero
     entry = zero.copy()
@@ -147,10 +147,12 @@ def _curve(bars, posts, fees):
         held = [(h + change) / (1 + step) if not paid and not stop else 0.0
                 for h, change, paid, stop in zip(held, marked, payout, stopped)]
         target = [0.0 if paid else x for x, paid in zip(target, payout)]
+    if require_valued and any(h and not on for h, on in zip(held, bars[-1].get('tradable', ()))):
+        raise ValueError('an open position has no executable price at the final close')
     return curve
 
 
-def replay(doc: dict) -> dict:
+def replay(doc: dict, *, require_valued: bool = False) -> dict:
     """Equity at each close, before any orders there. Both cost levels start with one unit of capital."""
     try:
         _check(doc)
@@ -158,7 +160,7 @@ def replay(doc: dict) -> dict:
         curves = []
         for rate in (standard.FEE_BPS, standard.STRESS_FEE_BPS):
             fees = [rate / 10_000 + extra / 10_000 for extra in doc['extra_fee_bps']]
-            curves.append({'fee_bps': rate, 'equity': _curve(bars, doc['posts'], fees)})
+            curves.append({'fee_bps': rate, 'equity': _curve(bars, doc['posts'], fees, require_valued)})
         return {'ms': [bar['ms'] for bar in bars], 'curves': curves}
     except OverflowError:
         raise ValueError('a number is too large for the calculation') from None

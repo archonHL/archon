@@ -233,6 +233,21 @@ def btc_trend(panel: Panel, bars: int) -> np.ndarray:
     return out
 
 
+def btc_fall_pct(panel: Panel, bars: int) -> np.ndarray:
+    """At each boundary, how far in percent BTC's close is below the highest of its last ``bars`` closes, that one
+    included; infinite where it lacks them, so a gate on it stays shut there."""
+    if BTC not in panel.names:
+        raise StandardError('the BTC fall gate needs BTC in the store')
+    j = panel.names.index(BTC)
+    a, b = panel.first[j], panel.last[j]
+    out = np.full(len(panel.grid), np.inf)
+    if b - a + 1 >= bars:
+        closes = panel.close[a:b + 1, j]
+        high = np.lib.stride_tricks.sliding_window_view(closes, bars).max(axis=1)
+        out[a + bars - 1:b + 1] = (1 - closes[bars - 1:] / high) * 100
+    return out
+
+
 def _gated(X: np.ndarray, G: np.ndarray | None) -> np.ndarray:
     return X if G is None else np.where(X > 0, X * G, X)
 

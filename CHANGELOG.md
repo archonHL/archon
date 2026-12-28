@@ -1,5 +1,17 @@
 # What's new
 
+## 3.30.0 · Replay more market strategies
+
+The [reader](docs/panels.md) can check moving average crossovers, sharp price moves and
+Bitcoin drawdown limits under rule 5. You can also try your own weights on a rule 5
+archive with confirmed funding. The reader follows the trading hours and settlement
+prices in the archive and checks the value of any position still open at the end.
+When the strategy selects markets by traded value,
+the reader checks that selection against the original archive. The [timing command](docs/speed.md)
+also compares five calculations that need several markets on the same clock.
+If a trial never recorded the earlier test, the reader reports that before asking for
+the replay tools or calculating a result.
+
 ## 3.29.0 · Read sealed receipts with a private archive
 
 The [record reader](docs/record.md#sealed-attempts) recognizes the archive marker on new

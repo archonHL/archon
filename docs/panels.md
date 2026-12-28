@@ -36,7 +36,7 @@ settlements. These counts include any history outside the trial.
 The command checks the market data against the two fingerprints. It also checks the replay rule
 when the original lines are present. With both lines and the registered settings, `--procedure`
 can check the rule 5 strategies described below. Use `--history` to test the same settings on earlier
-prices and `--screen` to score that history. Only rules 1 and 2 support `--book`.
+prices and `--screen` to score that history. [Use your own weights](#use-your-own-weights) with `--book`.
 
 ## Check the two record lines
 
@@ -89,14 +89,33 @@ interval in every part. It stops if the registration, record lines or required m
 
 Rule 5 also carries the strategy from its earlier boundary. The reader supports long, equal-weight
 strategies on first-party Hyperliquid perpetuals with no extra fee. The strategy can hold, trade a
-breakout, follow a simple moving average or momentum, or trade mean reversion. It can name specific
-markets and wait one bar before trading.
+breakout, follow a simple moving average, trade a moving average crossover, follow momentum,
+trade mean reversion or buy after a sharp rise. It can name markets and wait one bar before trading.
 
-Rule 5 supports three filters. Every filter the strategy uses must pass at the decision close.
+A `burst` buys after a rise in the market, in Bitcoin or in either one. A rise qualifies when
+the log return is at least `k` times its standard deviation over the last `z_days`, including
+that close. The strategy holds for `hold` bars from the latest qualifying rise.
+
+With `liquid`, the strategy selects the eligible markets with the highest average traded value
+over the specified number of days through the window's first close. The reader needs those
+values in the archive. If a market traded before a forced payout in the same bar, the trade
+counts toward the average. The payout price cannot be used to open a position.
+
+For a moving average crossover (`sma-cross`), each candidate has two lengths in bars,
+`fast` and `slow`. Both must be integers of at least two bars, with `fast` shorter than
+`slow`. For example, a setting of 5 and 19 requires the average of the last five closes
+to be above the average of the last nineteen. Equal averages give no long signal.
+
+Rule 5 supports four filters. Every filter the strategy uses must pass at the decision close.
 
 - `btc_sma` requires Bitcoin to close above its simple moving average over the registered number
   of days. The reader needs the BTC column even when the strategy trades other markets. The
   average includes carried Bitcoin prices during a gap.
+- `btc_fall` measures how far Bitcoin has fallen from its highest close over the last `days`
+  days, including the decision close. The strategy can trade at or below `max_fall_pct`.
+  For example, a close of 75 after a high of 100 passes a 25% limit. The filter needs at
+  least two days and a limit strictly between 0% and 100%. It uses carried prices during
+  gaps and stays closed until Bitcoin has a full price history for the chosen period.
 - `breadth` requires at least `min_pct` percent of the eligible markets to close above their own
   simple moving averages. A market counts only if the strategy includes it, it has enough history
   and it traded at that close. If none qualify, the filter stays closed.
@@ -118,10 +137,33 @@ If the strategy must sell it at a January or July changeover or value it at the 
 stops. A forced payout settles the position. The passive comparison keeps that cash until its next
 rebalance, even if the market reopens.
 
-A difference in the last decimal places still stops the command. Array calculations can differ between
-computers. If this happens, keep both files and check the fields in the error message. We reproduced
-the original figures on x86-64 Linux with Python 3.12, NumPy 2.5.4 and OpenBLAS. On an Apple silicon
-Mac with the same Python and NumPy versions, two trials differed in the last decimal places.
+### If the last decimal places differ
+
+The command stops at any difference and names the fields. Keep both files. Array calculations
+can differ between computers. We reproduced trials 17 and 104 exactly on x86-64 Linux with
+CPython 3.12.16 and NumPy 2.5.4 linked to OpenBLAS. On an Apple silicon Mac with the same
+Python and NumPy versions, both returns and trial 17's drawdown differed in the last decimal places.
+
+[Save both files](#try-the-first-closed-trial) using the same trial number in both addresses.
+To compare machines, use the same `timeline` and `prices.zip` beside `pyproject.toml` in each
+checkout. On x86-64 Linux, use CPython 3.12.16 and check the reader version and NumPy library.
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install --only-binary=numpy 'numpy==2.5.4' '.[replay]'
+archon-judge --version
+python - <<'PYTHON'
+import platform
+import numpy as np
+blas = np.__config__.CONFIG['Build Dependencies']['blas']['name']
+print(platform.system(), platform.machine(), platform.python_version(), np.__version__, blas)
+PYTHON
+archon-judge panel timeline prices.zip --procedure
+```
+
+Our setup printed `Linux x86_64 3.12.16 2.5.4 scipy-openblas`. Only a successful replay
+confirms that every field matches.
 
 ### Which markets can the rule use?
 
@@ -267,6 +309,11 @@ uvx --from . archon-judge panel timeline prices.zip --book weights
 The `book` field holds the two [portfolio curves](book.md). Use only `markets` and `posts`. Every chosen market
 needs a price at every close of the trial. The command takes the dates, prices, charges and funding from the
 checked files. A trade can use a post only after its timestamp. The book command supports fixed charges.
+
+Rule 5 needs both original lines and `market_archive` set to `true` on the close. A market that
+cannot trade keeps its position and leaves less money for the other markets. A payout settles the
+old position before trading can resume. The command stops if a position still needs an executable
+price at the final close.
 
 ## Read the bytes yourself
 

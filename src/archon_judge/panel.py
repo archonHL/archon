@@ -171,11 +171,14 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
               'bars': last - first, 'record_lines': 2 if 'line' in closed else 0,
               'procedure_verified': 'procedure' in timeline, **evidence}
     history = history or screen is not None
-    if evidence and targets is not None:
-        raise ValueError('replay 5 cannot score a caller-supplied book')
+    if (execution is not None and targets is not None
+            and (not result['record_lines'] or closed.get('market_archive') is not True)):
+        raise ValueError('replay 5 needs both original lines and confirmed funding coverage')
     if procedure or history or selection:
         if len(timeline['records']) != 2 or not result['record_lines'] or not result['procedure_verified']:
             raise ValueError('replay needs both original lines and the published strategy')
+        if selection and 'selection' not in opened:
+            raise ValueError('the opening has no reference to an earlier test')
         try:
             from . import market
         except ModuleNotFoundError as exc:
@@ -188,8 +191,6 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
             result['replay'] = market.recompute(opened, paper, proc, prices, version, hashes)
         if history or selection:
             from . import fit
-            if selection and 'selection' not in opened:
-                raise ValueError('the opening has no reference to an earlier test')
             if history:
                 result['history'] = fit.history(proc, prices, version, first, screen=screen)
             if 'selection' in opened:
@@ -210,5 +211,16 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
 
     bars = [{'ms': times[i], 'close': row(i), **({'funding': row(count + i - 1)} if i > first else {})}
             for i in range(first, last + 1)]
-    result['book'] = book.replay({**targets, 'extra_fee_bps': [fees[j] for j in columns], 'bars': bars})
+    if execution is not None:
+        flags, payouts = execution
+        for i, bar in enumerate(bars, first):
+            bar['tradable'] = [bool(flags[i * width + j]) for j in columns]
+        for k, j in enumerate(columns):
+            if j in payouts:
+                stamp, price = payouts[j]
+                paid = bisect_left(times, stamp)
+                if first < paid <= last:
+                    bars[paid - first].setdefault('payout', [0.0] * len(columns))[k] = price
+    result['book'] = book.replay({**targets, 'extra_fee_bps': [fees[j] for j in columns], 'bars': bars},
+                                 require_valued=execution is not None)
     return result

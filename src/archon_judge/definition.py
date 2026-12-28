@@ -66,6 +66,7 @@ FAMILIES = {
     'breakout': ('n',),
     'momentum': ('n',),
     'sma': ('n',),
+    'sma-cross': ('fast', 'slow'),
     'xsmom': ('days', 'top', 'gate_days'),
     'hold': ('n',),
     'burst': ('k', 'hold', 'z_days', 'trigger'),
@@ -93,7 +94,10 @@ CONSTRUCTIONS = {
     'legs': (),
     'sleeves': ('vol_days', 'rebalance', 'floor_vol_pct', 'min_days', 'risk_days', 'risk_floor_pct', 'max_gross'),
 }
-GATES = {'btc_sma': ('days',), 'breadth': ('days', 'min_pct'), 'funding': ('days', 'max_apr_pct')}
+GATES = {
+    'btc_sma': ('days',), 'btc_fall': ('days', 'max_fall_pct'),
+    'breadth': ('days', 'min_pct'), 'funding': ('days', 'max_apr_pct'),
+}
 CHOICES = {
     'trigger': ('own', 'btc', 'either'),
     'signal': ('av+', 'av-', 'condrev', 'ti+', 'ti-'),
@@ -137,12 +141,14 @@ class Procedure:
         ):
             raise ProcedureError('unsupported replay or nested market clock')
         if self.replay and (
-            self.family not in ('hold', 'breakout', 'sma', 'momentum', 'revert')
+            self.family not in ('hold', 'breakout', 'sma', 'sma-cross', 'momentum', 'revert', 'burst')
             or self.construction != {'kind': 'equal'} or self.sides != 'long'
-            or self.classes or self.sleeves or self.liquid or self.shorts
+            or self.classes or self.sleeves or self.shorts
             or any(not isinstance(m, str) or not re.fullmatch(r'[a-zA-Z0-9_.-]{1,20}', m) for m in self.markets)
         ):
-            raise ProcedureError('replay 5 needs a plain long equal hold, breakout, sma, momentum or revert')
+            raise ProcedureError('replay 5 needs a long equal hold, breakout, sma, sma-cross, momentum, revert or burst')
+        if self.family == 'sma-cross' and not self.replay:
+            raise ProcedureError('sma-cross needs replay 5')
         if self.family not in FAMILIES:
             raise ProcedureError(f'unknown family {self.family!r}')
         if self.metric not in METRICS or self.sides not in SIDES:
@@ -172,6 +178,8 @@ class Procedure:
                             else f'a whole number from {LEAST[p]}'
                         )
                     )
+            if self.family == 'sma-cross' and cell['fast'] >= cell['slow']:
+                raise ProcedureError(f'{cell}: the fast average must be shorter than the slow one')
             if self.family == 'revert' and not (
                 cell['exit'] < cell['entry'] and (cell['stretch'] != 'rsi' or cell['entry'] <= 50)
             ):
@@ -265,6 +273,10 @@ class Procedure:
                 _number(gate[f]) for f in ('min_pct', 'max_apr_pct', 'max_fall_pct', 'level') if f in gate
             ):
                 raise ProcedureError(f'{gate}: days is a whole number of at least 1, and the levels are numbers')
+            if gate['kind'] == 'btc_fall' and not (
+                self.replay and gate['days'] >= 2 and 0 < gate['max_fall_pct'] < 100
+            ):
+                raise ProcedureError('btc_fall needs replay 5, at least two days and a fall above 0 and below 100')
             if gate['kind'] == 'breadth' and not 0 <= gate['min_pct'] <= 100:
                 raise ProcedureError(f'{gate}: min_pct is a share of the universe, 0 to 100')
         if len({(g['kind'], g.get('series')) for g in self.gates}) != len(self.gates):
@@ -384,7 +396,7 @@ class Procedure:
         elif self.family == 'carry':
             need = max(bars(c['days']) + 1 for c in self.grid)
         else:
-            need = max(c['n'] for c in self.grid)
+            need = max(c['slow'] if self.family == 'sma-cross' else c['n'] for c in self.grid)
         c = self.construction
         # A signal or market gate reads its series' history, not the market's bars, so it asks no warm-up of a market;
         # nor does a beta hedge, which reads what there is of its BETA_DAYS and holds 1 with fewer than half.

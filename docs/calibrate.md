@@ -6,11 +6,17 @@ The desk scores a portfolio at two costs. It also checks whether Bitcoin, the S&
 the result. If you already have daily returns and the totals at both costs, you can run those calculations
 on your own computer. The functions in `score` come from the same source as the desk's screen.
 
-From a copy of this repository, install the optional NumPy tools in a virtual environment.
+From the repository root, install the optional NumPy tools with Python 3.10 or later.
 
 ```sh
+python3 -m venv .venv
+. .venv/bin/activate
 python -m pip install '.[replay]'
 ```
+
+Run the four Python examples in order in one session or save them together as a single script.
+They create their own data and reuse arrays from earlier examples. [Replaying a closed trial](panels.md#try-the-first-closed-trial)
+uses two files from that trial.
 
 ## Follow a made-up example
 

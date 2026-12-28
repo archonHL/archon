@@ -37,6 +37,7 @@ from ._prices import (
     _queue,
     _sleeve_allocation,
     _window_volatility,
+    btc_fall_pct,
     btc_trend,
     burst_exposure,
     from_row,
@@ -174,6 +175,8 @@ def _path(family: str, params: dict, closes: np.ndarray, start: int) -> list[flo
         return breakout.exposure_path(closes, n=params['n'], start=start)
     if family == 'hold':
         return [1.0] * (len(closes) - start)
+    if family == 'sma-cross':
+        return trend.exposure_path('cross', params, closes, start=start)
     return trend.exposure_path(family, params, closes, start=start)
 
 
@@ -186,6 +189,8 @@ def gate_open(proc: Procedure, panel: Panel, allowed: np.ndarray, lo: int = 0) -
         bars = _bars(g['days'], proc.interval)
         if g['kind'] == 'btc_sma':
             G *= (btc_trend(panel, bars)[lo:] > 0)[:, None]
+        elif g['kind'] == 'btc_fall':
+            G *= (btc_fall_pct(panel, bars)[lo:] <= g['max_fall_pct'])[:, None]
         elif g['kind'] == 'breadth':
             with np.errstate(invalid='ignore'):
                 G *= (breadth(panel, bars, allowed, lo) * 100 >= g['min_pct'])[:, None]
@@ -1250,6 +1255,14 @@ def _load(names, grid, interval, venue, prices, fields, inputs, execution=None):
         if (venue != record.HYPERLIQUID or any(':' in name for name in names) or np.any(values['extra_fee_bps'])
                 or (trading & ~valid).any()):
             raise ValueError('replay 5 needs first-party markets with priced trades and fixed charges')
+        volume = values.get('volume')
+        if volume is not None:
+            executable = volume > 0
+            # A trade and a later forced payout may share a bar. Keep the trade in the volume history.
+            for j, (stamp, _) in events.items():
+                executable[grid.searchsorted(stamp), j] = False
+            if not np.isfinite(volume).all() or (volume < 0).any() or not np.array_equal(executable, trading):
+                raise ValueError('replay 5 traded value disagrees with the trading flags and payouts')
         first[missing], last[missing] = rows, -1
         values.update(trading=trading, observed=trading, events=events)
     if (

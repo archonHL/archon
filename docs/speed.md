@@ -11,9 +11,16 @@ python -m pip install '.[replay]'
 archon-judge speed
 ```
 
-The example covers 33,616 decisions. It includes repeated decimal prices, reversals and a move of
+The single-market example (`fixture`) covers 33,616 decisions. It includes repeated decimal prices, reversals and a move of
 one floating point step. Each of four rules runs on each series and its negative. The negative
 series tests the same calculation used for the short side. The example reads no account or network.
+
+The separate `panel_fixture` times five long calculations on the same 64 closes across three
+markets. A burst can follow the market itself, Bitcoin or either. The comparison also includes
+a hold and mean reversion relative to the other markets. It checks all 960 values, including
+zeros before a market is ready. The inputs include a later listing, a missing trade, a delayed
+funding start and a market that stops trading. The results are raw signals before any filters,
+orders or charges.
 
 ## Compare your own code
 
@@ -37,9 +44,21 @@ The first three use `n`. The last uses `fast` and `slow`. Return a flat list of 
 float64 array with one value per close from `start` onward. Return an empty sequence when there
 are no decisions. Price histories you supply must be finite and positive.
 
+For a calculation that needs several markets together, call `benchmark(panel_candidate=fn)`.
+Your function takes `(proc, params, data)`. You can call `panel_reference(proc, params, data)`
+from the same module to check the setup. Return one float64 per cell in the same shape as
+`data.close`. The rows are closes and the columns are markets. `proc.interval` gives the bar
+width. `data.names` identifies Bitcoin and numbers the other columns. The read-only arrays
+`first`, `last` and `funded` give the first price, last price and first funded row of each market.
+The `observed` and `trading` masks are absent on older price histories.
+
+To include an aligned panel read by the kit, pass it as `panel=` and look for `panel_supplied`.
+Passing independent series as `markets=` runs only the single-market comparison on those series.
+The two timings are separate. Compare candidates within the same group.
+
 The check runs the example first. It compares the warmup and every measured run byte for byte,
 including the sign of zero. A mismatch raises an error and returns no report. Each time in
-`wall_ns` covers one full pass, including conversion of the results to bytes. Checking those bytes
+`wall_ns` covers one full pass, including fresh settings and conversion of the results to bytes. Checking those bytes
 and loading the data are outside the clock. The two implementations alternate who goes first.
 `median_ns` is the middle time in nanoseconds across five passes by default.
 
