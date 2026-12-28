@@ -33,6 +33,7 @@ from ._prices import (
     _headed,
     _inverse,
     _own_paths,
+    _partial_trade,
     _period,
     _queue,
     _sleeve_allocation,
@@ -377,10 +378,13 @@ def portfolio(
     gross = np.array([p.trade_gross for _, p in proc.sleeves])
     target = params['target_vol_pct'] / 100
     g = panel.grid
-    V, equity, mark, out = np.zeros(len(names)), 1.0, 0, [1.0]
-    tail = C
+    V, equity, mark, reserve, out = np.zeros(len(names)), 1.0, 0, 0.0, [1.0]
+    masked = panel.trading is not None
     with np.errstate(divide='ignore', invalid='ignore'):
-        steps = np.where(tail[:-1] > 0, tail[1:] / tail[:-1], 0.0)
+        # A new allocation to a liquidated component stays in cash until the next book.
+        flat = (C[:-1] == 0) & (C[1:] == 0) if masked else 0.0
+        steps = np.where(C[:-1] > 0, C[1:] / C[:-1], flat)
+    losses = (steps == 0).any(axis=1)
     f = None  # Every reset pays the rates in force at i0. An untouched book needs no quote.
     for t in range(i0, i1 + 1):
         r = t - i0
@@ -389,29 +393,52 @@ def portfolio(
                 for d, lr in zip(days, np.log(np.maximum(C[r], 1e-12) / np.maximum(C[mark], 1e-12))):
                     d.append(float(lr))
             mark = r
-        rebalance = _due(panel, t, i0, c['rebalance'])
-        if rebalance:
+        if _due(panel, t, i0, c['rebalance']):
             a, k = _sleeve_allocation(days, c, target)
             full_gross = float(a @ gross)
+            if masked:
+                # Take the difference per sleeve to preserve exact zero when fully invested.
+                reserve_share = max(1 - k, float(a @ (gross - c['max_gross'])) / full_gross)
             k = min(k, c['max_gross'] / full_gross)
-        if rebalance:
             new = k * a * equity
-            if r:
-                if f is None:
-                    f = panel.fees(fee, members)
-                equity -= (
-                    f * float(np.abs(new - V) @ np.abs(H[:, r]).sum(axis=1))
-                    if np.ndim(f) == 0
-                    else float(np.abs(new - V) @ (np.abs(H[:, r]) @ f))
-                )
-            V = k * a * equity
+            live = None
+            if r and masked:
+                live = ((H[:, r] == 0) | panel.observed[t, members]).all(axis=1)
+            if live is None or live.all():
+                if r:
+                    if f is None:
+                        f = panel.fees(fee, members)
+                    equity -= (
+                        f * float(np.abs(new - V) @ np.abs(H[:, r]).sum(axis=1))
+                        if np.ndim(f) == 0
+                        else float(np.abs(new - V) @ (np.abs(H[:, r]) @ f))
+                    )
+                V = k * a * equity
+                if masked:
+                    reserve = reserve_share * equity
+            elif live.any():
+                # A frozen holding keeps its capital. Only executable sleeves can resize.
+                same = reserve == reserve_share * equity and np.array_equal(V * a[0], a * V[0])
+                if not same:
+                    if f is None:
+                        f = panel.fees(fee, members)
+                    costs = f * np.abs(H[:, r]).sum(axis=1) if np.ndim(f) == 0 else np.abs(H[:, r]) @ f
+                    equity = math.fsum((reserve, *V))
+                    V, equity, capped = _partial_trade(k * a, V, costs, live, c['max_gross'], equity, gross)
+                    if capped:
+                        reserve = math.fsum(V * (gross - c['max_gross'])) / c['max_gross']
+                    else:
+                        reserve = math.fsum((reserve_share * equity, *(k * a * equity - V)))
         if held is not None:
             held[r] = np.tensordot(V, H[:, r], axes=1) / equity if equity > 0 else 0.0
         if t == i1:
             break
         step = steps[r]
         remaining = V * step
-        equity += float(V @ (step - 1))
+        if masked and losses[r]:
+            equity = math.fsum((reserve, *remaining))
+        else:
+            equity += float(V @ (step - 1))
         if equity <= 0:
             return np.array(out + [0.0] * (i1 - t))
         V = remaining
@@ -1156,9 +1183,11 @@ def _spans(one, panel, i0, i1):
 
 
 def _started(proc, panel, i0, i1, fee, memo):
+    from .fit import _priced_book
+
     out = {}
     for name, sleeve in proc.sleeves:
-        sub = {'paths': memo.setdefault('paths', {}), 'replay_version': 2}
+        sub = {'paths': memo.setdefault('paths', {}), 'replay_version': memo['replay_version']}
 
         def prepare(a, b):
             if sleeve.sleeves:
@@ -1168,7 +1197,7 @@ def _started(proc, panel, i0, i1, fee, memo):
         segs, at = [], []
         for w0, end in _history(proc, sleeve, panel, i0):
             mem = prepare(w0, end)
-            curve = window_book(sleeve, sleeve.grid[0], panel, w0, end, mem, fee, sub)
+            curve = _priced_book(sleeve, sleeve.grid[0], panel, w0, end, mem, fee, sub)
             segs.append(curve)
             at.append(panel.grid[w0 + bool(at) : end + 1])
         days = daily_log(np.concatenate(at), chain(segs))[0] if segs else np.zeros(0)
@@ -1305,7 +1334,7 @@ def registered(opened, closed, doc, header, data, at, rows, fields, execution):
     if proc.hash != opened['procedure_hash']:
         raise ValueError('the reconstructed strategy differs from its registration')
     if (proc.replay and closed.get('market_archive') is not True
-            and (header[0] == record.HYPERLIQUID_ALL or any(g['kind'] == 'funding' for g in proc.gates))):
+            and (proc.sleeves or header[0] == record.HYPERLIQUID_ALL or any(g['kind'] == 'funding' for g in proc.gates))):
         raise ValueError('the closing line does not confirm funding coverage')
     cell = opened['cell']
     one = proc.pinned(cell)

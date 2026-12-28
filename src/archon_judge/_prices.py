@@ -407,6 +407,45 @@ def _charge(traded: np.ndarray, fees) -> float:
     return fees * traded.sum() if np.ndim(fees) == 0 else float(traded @ fees)
 
 
+def _partial_trade(target: np.ndarray, held: np.ndarray, fees, live: np.ndarray, limit: float,
+                   equity: float, gross: float | np.ndarray = 1.0) -> tuple[np.ndarray, float, bool]:
+    """Fill executable targets in dollars, keeping frozen balances fixed. Report when the gross cap binds."""
+    available, old = target[live], held[live]
+    cost = fees if np.ndim(fees) == 0 else fees[live]
+    fixed = float(np.abs((held * gross)[~live]).sum())
+    wanted = float(np.abs((target * gross)[live]).sum())
+
+    def orders(capital: float) -> np.ndarray:
+        room = max(0.0, capital * limit - fixed)
+        return available * min(capital, room / wanted) if wanted else available
+
+    capital = equity
+    shortfall = _charge(np.abs(orders(equity) - old), cost)
+    if shortfall:
+        # Capital plus fees is linear between a cap transition and each order changing sign.
+        # Solve from the top: an affordable resize need not be able to pay for a full close.
+        cuts = [0.0]
+        if limit > 0 and wanted:
+            cuts.append(fixed / limit)
+            if limit > wanted:
+                cuts.append(fixed / (limit - wanted))
+            for previous, weight in zip(old, available):
+                if weight and (scale := previous / weight) > 0:
+                    cuts.append(max(scale, (fixed + wanted * scale) / limit))
+        high = equity
+        for low in sorted((c for c in cuts if c < equity), reverse=True):
+            left = equity - low - _charge(np.abs(orders(low) - old), cost)
+            if left > 0 or (left == 0 and low > 0):
+                capital = low + (high - low) * (left / (left + shortfall))
+                break
+            high, shortfall = low, -left
+        else:
+            raise StandardError('the available capital cannot cover closing fees')
+    filled = np.where(live, 0.0, held)
+    filled[live] = orders(capital)
+    return filled, capital, 0 <= capital * limit - fixed <= capital * wanted
+
+
 def _capped(proc: Procedure, target: np.ndarray) -> np.ndarray:
     """Target weights with no short below the procedure's cap; a long procedure's are returned as they are."""
     return np.maximum(target, -proc.short_rules['cap_pct'] / 100) if proc.short_rules else target

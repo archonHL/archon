@@ -1,5 +1,11 @@
 # What's new
 
+## 3.36.0 · Replay portfolios through gaps in trading
+
+For a completed rule 5 trial, [replay the portfolio](docs/panels.md) from its original
+selection. If a holding has no executable price, its part of the portfolio keeps its
+capital. The reader charges transfers on the parts that can trade.
+
 ## 3.35.0 · Check a completed trial against a saved record
 
 Use [`receipt --record`](docs/record.md#check-one-completed-outside-trial) to check the

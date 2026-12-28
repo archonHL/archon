@@ -53,7 +53,7 @@ def _parts(proc, panel, fee, memo):
     for name, child in proc.sleeves:
         cut = first_row(child, panel)
         own = from_row(panel, cut)
-        sub = {'replay_version': 2, 'paths': memo.setdefault(('paths', cut), {})}
+        sub = {'replay_version': memo['replay_version'], 'paths': memo.setdefault(('paths', cut), {})}
         result = _select(child, own, fee, sub)
         tested = result['wins'][result['first'] :]
         start = tested[0][0]
@@ -297,12 +297,13 @@ def selected(proc: Procedure, panel: Panel, version: int, opened: dict, screen: 
         return result
     candidates = [()]
     if version == market.stores.NEW_REPLAY:
-        candidates = [proc.markets]
+        named = proc.markets + tuple(name for _, child in proc.sleeves for name in child.markets)
+        candidates = [named]
         # The original store can also contain markets that never traded, even outside the strategy.
         # Try those empty columns together. Never guess subsets or include a later price.
         empty = tuple(panel.names[j] for j in np.flatnonzero(panel.first == len(panel.grid)))
-        if not set(empty).issubset(proc.markets):
-            candidates.append(proc.markets + empty)
+        if not set(empty).issubset(named):
+            candidates.append(named + empty)
     for declared in candidates:
         earlier = through_opening(panel, end, declared=declared)
         if (earlier.digest() == proof['panel_sha256']

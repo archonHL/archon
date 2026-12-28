@@ -137,10 +137,14 @@ class Procedure:
         ):
             raise ProcedureError('unsupported market or cost model')
         if type(self.replay) is not int or self.replay not in (0, stores.NEW_REPLAY) or any(
-            child.replay for _, child in self.sleeves
+            child.replay != self.replay for _, child in self.sleeves
         ):
             raise ProcedureError('unsupported replay or nested market clock')
-        if self.replay and (
+        if self.replay and self.sleeves:
+            if (self.gates or any(child.sleeves for _, child in self.sleeves)
+                    or self.construction.keys() - {'kind', *CONSTRUCTIONS['sleeves'], 'halflife_days'}):
+                raise ProcedureError('replay 5 needs an ungated portfolio of long equal rules')
+        elif self.replay and (
             self.family not in ('hold', 'breakout', 'sma', 'sma-cross', 'momentum', 'revert', 'burst')
             or self.construction != {'kind': 'equal'} or self.sides != 'long'
             or self.classes or self.sleeves or self.shorts
@@ -521,7 +525,7 @@ class Procedure:
                 'liquid': dict(doc['liquid']),
                 'shorts': dict(doc['shorts']),
                 'classes': tuple(doc['classes']),
-                'sleeves': tuple((s['name'], cls.from_json(s['procedure'])) for s in doc['sleeves']),
+                'sleeves': tuple((s['name'], cls.from_json(s['procedure'], venue=venue)) for s in doc['sleeves']),
             }
         )
         if proc.replay and venue != record.HYPERLIQUID_ALL and any(':' in m for m in proc.markets):

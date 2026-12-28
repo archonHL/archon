@@ -92,6 +92,12 @@ strategies on Hyperliquid perpetuals with fixed charges. The strategy can hold, 
 breakout, follow a simple moving average, trade a moving average crossover, follow momentum,
 trade mean reversion or buy after a sharp rise. It can name markets and wait one bar before trading.
 
+A portfolio can combine these strategies at the same interval. Each part, called a sleeve,
+uses rule 5. The portfolio itself must have no filters, extra scaling or nested portfolios.
+The closing line must confirm the market archive. At a rebalance, a sleeve with a holding
+that cannot trade keeps its capital. The reader charges only the transfers that can execute.
+Money assigned to a liquidated sleeve stays in cash until its next book.
+
 A `burst` buys after a rise in the market, in Bitcoin or in either one. A rise qualifies when
 the log return is at least `k` times its standard deviation over the last `z_days`, including
 that close. The strategy holds for `hold` bars from the latest qualifying rise.
