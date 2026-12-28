@@ -65,3 +65,60 @@ select with `planted`. Keep benchmark columns at zero in that mask. The example 
 `calibrate.rates` summarizes repeated screens you supply. It counts gains, the Early floor and how
 often a row clears the cut for each trial count. Changing the random seed changes the paths. A simulated
 pass tells you about the test you ran. It does not establish a strategy's live return.
+
+## How often does a rule pass?
+
+Try a rule on several simulated histories. This example keeps the three made-up series from above,
+removes the average move from each column and charges funding on the two markets. Each row pairs
+one day's log returns with funding over that same day. The order of the names must match the columns.
+
+```python
+from archon_judge import study
+
+rule = dict(family="momentum", interval="1d", grid=[dict(n=4), dict(n=11)],
+            metric="window_wins", construction=dict(kind="equal"), warmup_days=41, sides="long")
+names = ["BTC", "other", "spx"]
+moves = np.column_stack((btc, other, spx))
+moves -= moves.mean(axis=0)
+funding = np.zeros_like(moves)
+funding[:, :2] = 0.0001
+result = study.run(rule, names, moves, funding, desks=3, seed=25, paths=1)
+base = result["levels"][0]
+print(base["desks"], base["r1"], base["rows"][0]["picks"])
+```
+
+Each desk here is one simulated history. The rule chooses between two settings using only earlier
+observations. It repeats the selection at the higher cost. The first level has no added effect.
+The result gives the fraction that cleared the screen at both costs (`r1`) and each run's seed,
+ordinary-cost choices, daily test and higher-cost returns for the rule and its hold. Three runs
+demonstrate the calculation. They are too few to estimate a pass rate precisely.
+
+`BTC` supplies the Bitcoin benchmark and remains a traded market. Lowercase `spx` supplies only
+the S&P 500 benchmark and must have zero funding. The simulator samples its moves with the markets,
+including on synthetic weekends. Omit a benchmark and a run cannot clear the full screen. Other
+markets become anonymous. Supply a daily rule without named markets or extra inputs such as volume.
+The simulator keeps any average move you leave in the input.
+
+### Add an effect and measure it
+
+Choose a single long rule as a control. The generator still adds the breakout effect described
+above. The control measures the annualized Sharpe of its daily log return above the hold. The
+solver tries to reach the requested value on separate paths before it tests the original rule.
+
+```python
+one = dict(rule, family="breakout", grid=[dict(n=21)])
+test = study.run(rule, names, moves, funding, desks=3, seed=25, paths=2,
+                 sharpes=[1.0], observer=study.control(one))
+effect = test["levels"][1]
+print(effect["reached"], effect["measured_sharpe"], effect["r1"])
+```
+
+Read `reached` with `measured_sharpe`. If the baseline already exceeds the target or the measured
+effect stops rising before it reaches the target, the result reports `False` and the effect it
+actually used. If the share held by the control fails to settle, the study raises `ValueError`.
+For a custom control, pass a function that takes simulated closes and funding without the index
+and returns a one-dimensional array of daily log excess returns and the average share held long.
+
+Keep the input arrays, rule, control and seed to reproduce a run. Each level starts 10,000 seeds
+after the previous one, so use at most 10,000 desks per level when comparing effects. The study
+creates no record entry.

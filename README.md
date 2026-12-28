@@ -123,6 +123,8 @@ trial](docs/panels.md) and check them against its record. With the original stra
 NumPy tools, [recompute the published result](docs/panels.md#recompute-the-published-result),
 [test the settings on earlier prices](docs/panels.md#test-the-settings-on-earlier-prices) or
 [score the history](docs/panels.md#score-the-history) against Bitcoin, the S&P 500 and cash.
+You can also [measure how often a rule passes](docs/calibrate.md#how-often-does-a-rule-pass)
+on simulated markets made from your own daily returns and funding.
 
 ```sh
 uvx --from . archon-judge book examples/book.json

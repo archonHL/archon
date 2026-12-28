@@ -1,5 +1,11 @@
 # What's new
 
+## 3.11.0 · Measure how often a rule passes
+
+[Repeat the screen on simulated markets](docs/calibrate.md#how-often-does-a-rule-pass) using your own
+daily returns and funding. Try the same rule with and without a planted effect. Each run shows the
+settings selected, the result at both costs and whether the simulation reached the requested effect.
+
 ## 3.10.0 · Score a strategy on earlier prices
 
 [Run the historical screen](docs/panels.md#score-the-history) with your own S&P 500 closes and count of

@@ -17,7 +17,8 @@ and [score that history](panels.md#score-the-history) with your own benchmark cl
 
 If you have weights, [use the prices of a closed trial](panels.md) or [supply your own](book.md) to replay a
 portfolio at both cost levels. For daily returns and funding, you can also [run the numerical screen
-and simulate new paths](calibrate.md).
+and simulate new paths](calibrate.md). Then [measure how often a rule passes](calibrate.md#how-often-does-a-rule-pass)
+with and without a known effect.
 
 The trading bot has its own docs at [archon.quest/docs](https://archon.quest/docs/).
 
