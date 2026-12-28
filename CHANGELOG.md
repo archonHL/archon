@@ -1,5 +1,11 @@
 # What's new
 
+## 3.26.0 · Count sealed attempts
+
+The [record reader](docs/record.md#sealed-attempts) can check an outside attempt before
+its strategy is revealed. It counts procedures and portfolios separately and rejects a
+repeated commitment. Neither count changes the bar for the desk's strategies.
+
 ## 3.25.0 · Check a Bitcoin moving average
 
 The [reader](docs/panels.md) can now check a rule 5 strategy that takes long positions only

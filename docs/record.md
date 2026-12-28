@@ -63,6 +63,7 @@ cut short.
 | `genesis` | Once, as line 1. How many strategies were tried on each store before the record began (`prior_groups`) |
 | `register` | Before a strategy's first full test. Its fingerprint, which can register only once |
 | `spend` | Before each counted test. The strategy and the store, whose count goes up by one |
+| `submission` | A sealed outside attempt. Its track, public alias and commitment count as one try |
 | `verdict` | After the test. R1 and S2, the count and the bar, the figures at both costs, and the full verdict's fingerprint |
 | `window-open` | Before a live trial's first price. The strategy, its setting, and the first and last moment of the trial |
 | `demotion` | When a trial throws a strategy out. Which trial, and why |
@@ -161,6 +162,27 @@ real prices. A [single-trial timeline](panels.md) can supply both original lines
 opening shows which settings were fixed before the first close. The closing line records the score.
 For a closed trial, you can [check its prices and funding](panels.md) against the fingerprints
 in the closing line. Repeating the strategy's trades takes its definition and settings too.
+
+## Sealed attempts
+
+The reader can count outside attempts in a supplied record. There is no submission service yet.
+
+A `submission` line combines registration and counting. It records one try before testing starts,
+even if the test never returns. Beside the four chain fields it takes exactly three fields.
+
+| Field | Meaning |
+| --- | --- |
+| `store` | `public` for a procedure or `public-book` for a portfolio |
+| `submitter` | A public alias of 32 lowercase hexadecimal characters |
+| `commitment` | The fingerprint of the salt and body, 64 lowercase hexadecimal characters |
+
+Use whole UTC seconds for `written_utc`, ending in `Z` or `+00:00`. Keep the wallet, salt, strategy
+and settings off this line. A second copy of the same commitment fails even on the other track.
+The two counts stay separate from each other and from the desk's trials.
+
+`record.check` returns totals in `neff`. When a record contains sealed attempts, it also returns
+`submissions` with counts by track and alias. Those counts describe the supplied lines. They cannot
+prove who owns an alias, when an entry arrived, or whether two salts hide the same body.
 
 ## Checking a revealed commitment
 

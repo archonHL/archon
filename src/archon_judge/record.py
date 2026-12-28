@@ -12,6 +12,7 @@ that it was removed. The kinds of line:
 - ``verdict``: R1, the S2 p-value, the count and bar it was judged at, and the sha256 of the whole verdict,
   whose daily returns are kept beside the record.
 - ``window-open``, ``window-close``, ``window-unscored``, ``demotion``: forward windows (``archon_judge.windows``).
+- ``submission``: a sealed outside entry counted only on its own track.
 - ``flagship``: which strategy hosted accounts trade.
 
 ``rows`` checks the chain, and ``check`` holds every verdict and window to the rules.
@@ -31,7 +32,7 @@ from typing import Mapping, Sequence
 
 from archon_judge import standard, windows
 
-KINDS = ('genesis', 'register', 'spend', 'verdict', 'window-open', 'window-close', 'window-unscored', 'demotion', 'flagship')
+KINDS = ('genesis', 'register', 'spend', 'verdict', 'window-open', 'window-close', 'window-unscored', 'demotion', 'flagship', 'submission')
 HYPERLIQUID = 'hyperliquid'
 HYPERLIQUID_ALL = 'hyperliquid-all'
 HYPERLIQUID_SPOT = 'hyperliquid-spot'
@@ -105,6 +106,7 @@ def rows(data: bytes) -> list[dict]:
         out.append(row)
     if rest:
         raise RecordError(f'line {len(out) + 1} is not a whole record')
+    submission_counts(out)
     return out
 
 
@@ -346,6 +348,8 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
     the counts it checked and each store's Neff now.
     """
     registered, counted, tried, latest, opened, withdrawn = {}, set(), {}, {}, {}, set()
+    submissions = submission_counts(found)
+    tried.update({store: sum(counts.values()) for store, counts in submissions.items()})
     closed_at, checked_risk = {}, {}
     flagship, lined = None, False
     prior = found[0].get('prior_groups') if found else {}
@@ -467,6 +471,7 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
             closed_at[r['procedure_hash']] = _ms(r['written_utc'])
     return {'verdicts': verdicts, 'windows_open': len(opened), 'windows_closed': closed,
             **({'windows_unscored': unscored} if unscored else {}),
+            **({'submissions': submissions} if submissions else {}),
             'neff': {s: _neff(s, prior, tried) for s in sorted({*prior, *tried})}}
 
 EARLY_MIN_DAYS = 548
@@ -563,3 +568,42 @@ def matches_selection(rows, opened: dict) -> bool:
         return selection(rows[proof['seq'] - 1], opened) == proof
     except (KeyError, AttributeError, ValueError, TypeError, OverflowError):
         return False
+
+
+OUTSIDE = ('public', 'public-book')
+
+
+def check_submission(row: dict, seen: set, earlier=()) -> None:
+    """Keep outside attempts in one namespace and validate the whole batch before writing a line."""
+    store = row.get('store')
+    if row['kind'] != 'submission':
+        if store in OUTSIDE or row.get('venue') in OUTSIDE or 'commitment' in row or 'submitter' in row:
+            raise RecordError('outside attempts need a sealed submission')
+        return
+    alias, digest, stamp = row.get('submitter'), row.get('commitment'), row.get('written_utc')
+    if (store not in OUTSIDE or set(row) != {'kind', 'seq', 'prev_sha256', 'written_utc',
+                                            'store', 'submitter', 'commitment'}
+            or not isinstance(stamp, str) or not stamp.endswith(('Z', '+00:00'))
+            or not isinstance(alias, str) or not re.fullmatch('[0-9a-f]{32}', alias)
+            or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)):
+        raise RecordError('invalid sealed submission')
+    try:
+        if _trial_time(stamp).isoformat(timespec='seconds') != stamp.replace('Z', '+00:00'):
+            raise ValueError
+    except ValueError:
+        raise RecordError('invalid submission time') from None
+    if digest in seen or digest in earlier:
+        raise RecordError('submission already counted')
+    seen.add(digest)
+
+
+def submission_counts(rows) -> dict[str, dict[str, int]]:
+    """Count sealed attempts by track and public alias, including ones that never returned a score."""
+    seen, counts = set(), {}
+    for row in rows:
+        check_submission(row, seen)
+        if row['kind'] == 'submission':
+            tries = counts.setdefault(row['store'], {})
+            alias = row['submitter']
+            tries[alias] = tries.get(alias, 0) + 1
+    return counts
