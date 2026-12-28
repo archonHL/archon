@@ -132,7 +132,7 @@ def _inputs(data, count):
 
 
 def verify(timeline: dict, path: Path, targets: dict | None = None, *,
-           procedure: bool = False, history: bool = False, screen: dict | None = None) -> dict:
+           procedure: bool = False, history: bool = False, selection: bool = False, screen: dict | None = None) -> dict:
     """Authenticate the two streams once for both the reader's book and the original trial."""
     try:
         opened, closed, start, end, written = _trial(timeline)
@@ -169,7 +169,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
     history = history or screen is not None
     if evidence and targets is not None:
         raise ValueError('replay 5 cannot score a caller-supplied book')
-    if procedure or history:
+    if procedure or history or selection:
         if len(timeline['records']) != 2 or not result['record_lines'] or not result['procedure_verified']:
             raise ValueError('replay needs both original lines and the published strategy')
         try:
@@ -182,9 +182,12 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
             opened, paper, timeline['procedure'], header, data, at, count, fields, execution)
         if procedure:
             result['replay'] = market.recompute(opened, paper, proc, prices, version, hashes)
-        if history:
+        if history or selection:
             from . import fit
-            result['history'] = fit.history(proc, prices, version, first, screen=screen)
+            if selection and 'selection' not in opened:
+                raise ValueError('the opening has no reference to an earlier test')
+            if history:
+                result['history'] = fit.history(proc, prices, version, first, screen=screen)
             if 'selection' in opened:
                 result['selection'] = fit.selected(proc, prices, version, opened, screen,
                                                    daily_spx=timeline.get('daily_spx'))

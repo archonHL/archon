@@ -1,5 +1,11 @@
 # What's new
 
+## 3.21.0 · Check the original test on its own
+
+Use [`panel --selection`](docs/panels.md#check-the-earlier-choice) to check the test that chose
+the strategy’s settings. This can work even when a named market had no trades by the opening
+and the archive cannot establish its listing date.
+
 ## 3.20.0 · Check three more strategies across gaps in trading
 
 [Replay a completed trial](docs/panels.md#check-which-strategy-ran) for a moving average,

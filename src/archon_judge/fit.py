@@ -177,11 +177,16 @@ def both(proc: Procedure, panel: Panel, *, version: int) -> dict:
     return {str(cost): walk(proc, panel, cost) for cost in (FEE_BPS, STRESS_FEE_BPS)}
 
 
-def through_opening(panel: Panel, end: int) -> Panel:
+def through_opening(panel: Panel, end: int, *, declared: tuple = ()) -> Panel:
     """Keep the opening close and earlier rows. Its funding belongs to the next return."""
     if end < 1 or end >= len(panel.grid):
         raise Unfitted('the archive has no prices before the opening close')
-    columns = np.flatnonzero(panel.first <= end)
+    # An earlier test can name a market before its first price. Retain its empty column
+    # only for the candidate whose two fingerprints selected() checks before fitting.
+    keep = panel.first <= end
+    if declared:
+        keep |= np.isin(panel.names, declared)
+    columns = np.flatnonzero(keep)
     if not len(columns):
         raise Unfitted('no market opened before the trial')
 
@@ -199,9 +204,9 @@ def through_opening(panel: Panel, end: int) -> Panel:
         panel.grid[: end + 1],
         prefix(panel.close),
         funding,
-        panel.first[columns],
-        np.minimum(panel.last[columns], end),
-        panel.funded[columns],
+        np.minimum(panel.first[columns], end + 1),
+        np.where(panel.first[columns] > end, -1, np.minimum(panel.last[columns], end)),
+        np.minimum(panel.funded[columns], end + 1),
         panel.interval,
         panel.venue,
         fees if np.ndim(fees) == 0 else fees[columns],
@@ -288,7 +293,8 @@ def selected(proc: Procedure, panel: Panel, version: int, opened: dict, screen: 
     end = int(np.searchsorted(panel.grid, cutoff))
     if end < 1 or end >= len(panel.grid) or panel.grid[end] != cutoff:
         return result
-    earlier = through_opening(panel, end)
+    declared = proc.markets if version == market.stores.NEW_REPLAY else ()
+    earlier = through_opening(panel, end, declared=declared)
     if (any(getattr(earlier, key, None) is None for key in proc.panel_inputs)
             or earlier.digest() != proof['panel_sha256']
             or earlier.inputs_digest(proc.panel_inputs) != proof['inputs_sha256']):

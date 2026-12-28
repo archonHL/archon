@@ -375,6 +375,7 @@ def parser() -> argparse.ArgumentParser:
     prices.add_argument('archive', type=Path, metavar='ZIP', help='the trial’s market archive')
     prices.add_argument('--book', type=Path, metavar='FILE', help='replay your markets and posts over those dates')
     prices.add_argument('--procedure', action='store_true', help='recompute the published result from the original strategy')
+    prices.add_argument('--selection', action='store_true', help='check the earlier test that chose the settings')
     prices.add_argument('--history', action='store_true', help='fit the settings on prices through the opening close')
     prices.add_argument('--screen', type=Path, help='score that history with your S&P 500 closes and trial count')
 
@@ -416,7 +417,8 @@ def run(args: argparse.Namespace) -> int:
                 raise ValueError(f'{path} needs a JSON object')
             return value
         result = panel.verify(read(args.timeline), args.archive, read(args.book) if args.book else None,
-                              procedure=args.procedure, history=args.history, screen=read(args.screen) if args.screen else None)
+                              procedure=args.procedure, selection=args.selection, history=args.history,
+                              screen=read(args.screen) if args.screen else None)
         print(json.dumps(result, allow_nan=False))
         return 0
     if args.command == 'speed':

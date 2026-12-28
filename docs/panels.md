@@ -151,6 +151,18 @@ that test, `--history` also returns `selection`. Its `seq` and `sha256` identify
 the [record](record.md). Only a copy of the record containing that line can verify the reference.
 An older trial without a reference has no `selection` result.
 
+To check just that earlier test, use the same timeline and archive with `--selection`.
+
+```sh
+archon-judge panel timeline prices.zip --selection
+```
+
+This command requires an opening that identifies the earlier test. Under rule 5 a strategy
+may name a market that had no trades yet. The reader keeps an empty column for that name
+only when checking the earlier test against both recorded fingerprints. The same archive
+can leave the opening date ambiguous, so `--history` still stops if a named market has no
+price by then. You can use `--procedure` separately to check the trial itself.
+
 The reader cuts the archive back to `selection.through_utc` and compares the prices, funding and
 other market inputs for every setting with the two fingerprints in the opening. If either differs,
 `inputs_match` is false and the comparison ends there. For example, a later price can turn what
@@ -166,7 +178,7 @@ the original test. The extra `screen_match` checks the reported summary, includi
 R1 and S2. A match alone cannot verify the daily index prices you supplied.
 
 A closed trial can also include `daily_spx`, the S&P 500 log returns used in that earlier test.
-With those returns, `--history` checks the earlier score without asking you for index prices.
+With those returns, `--selection` or `--history` checks the earlier score without asking you for index prices.
 It reconstructs the strategy, its excess over holding and Bitcoin from the archive.
 
 - `index_match` checks the supplied index returns on their own. It can pass even when
