@@ -35,7 +35,7 @@ from ._prices import (
     _own_paths,
     _period,
     _queue,
-    _std,
+    _sleeve_allocation,
     _window_volatility,
     btc_trend,
     burst_exposure,
@@ -374,9 +374,6 @@ def portfolio(
     days = [list(parts[n][2]) for n in names]
     gross = np.array([p.trade_gross for _, p in proc.sleeves])
     target = params['target_vol_pct'] / 100
-    floor, risk_floor = c.get('floor_vol_pct', 0) / 100, c.get('risk_floor_pct', 0) / 100
-    halflife = _halflife(c, 1)  # the sleeves' returns are daily
-    year = math.sqrt(YEAR_DAYS)
     g = panel.grid
     V, equity, mark, out = np.zeros(len(names)), 1.0, 0, [1.0]
     tail = C
@@ -392,15 +389,7 @@ def portfolio(
             mark = r
         rebalance = _due(panel, t, i0, c['rebalance'])
         if rebalance:
-            n = min(len(d) for d in days)
-            a, k = np.full(len(names), 1 / len(names)), 1.0
-            if n >= c['min_days']:
-                inv = 1 / np.maximum([_std(np.array(d[-c['vol_days'] :]), halflife) * year for d in days], floor)
-                a = inv / inv.sum()
-                if target:
-                    span = min(n, c['risk_days'])  # the days every sleeve has
-                    mixed = np.array([d[-span:] for d in days]).T @ a
-                    k = target / max(float(_std(mixed, halflife)) * year, risk_floor)
+            a, k = _sleeve_allocation(days, c, target)
             full_gross = float(a @ gross)
             k = min(k, c['max_gross'] / full_gross)
         if rebalance:

@@ -1,5 +1,11 @@
 # What's new
 
+## 3.22.0 · Replay portfolio weights
+
+The reader now uses the same function as the desk to divide capital among strategies.
+When each strategy has a full history and each day counts equally, it can calculate their
+volatilities together.
+
 ## 3.21.0 · Check the original test on its own
 
 Use [`panel --selection`](docs/panels.md#check-the-earlier-choice) to check the test that chose

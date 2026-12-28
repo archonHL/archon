@@ -310,6 +310,26 @@ def _halflife(construction: dict, per_day: float) -> float | None:
     return None if days is None else days * per_day
 
 
+def _sleeve_allocation(days: list[list[float]], c: dict, target: float) -> tuple[np.ndarray, float]:
+    """Capital weights and scale before the portfolio's gross cap. Each sleeve supplies daily log returns."""
+    n = min(map(len, days))
+    if n < c['min_days']:
+        return np.full(len(days), 1 / len(days)), 1.0
+    width, halflife, year = c['vol_days'], _halflife(c, 1), math.sqrt(YEAR_DAYS)
+    # Contiguous rows reduce along the same axis. Weighted matrix products can round differently.
+    if halflife is None and n >= width and 1 < len(days) <= VOL_BLOCK // width:
+        vol = _std(np.array([d[-width:] for d in days]), None) * year
+    else:
+        vol = [_std(np.array(d[-width:]), halflife) * year for d in days]
+    inv = 1 / np.maximum(vol, c.get('floor_vol_pct', 0) / 100)
+    a, k = inv / inv.sum(), 1.0
+    if target:
+        span = min(n, c['risk_days'])  # the days every sleeve has
+        mixed = np.array([d[-span:] for d in days]).T @ a
+        k = target / max(float(_std(mixed, halflife)) * year, c.get('risk_floor_pct', 0) / 100)
+    return a, k
+
+
 def _inverse(vol: np.ndarray) -> np.ndarray:
     """1 / ``vol``, and 0 where there is none: a market whose closes did not move (zero) or without the history (NaN)
     takes no inverse-volatility weight. Dividing by a zero there is expected, so it is not warned of."""
