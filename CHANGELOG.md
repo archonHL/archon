@@ -1,5 +1,11 @@
 # What's new
 
+## 3.33.0 · Check one completed outside trial
+
+Run [`archon-judge receipt`](docs/record.md#check-one-completed-outside-trial) on a
+saved timeline to check that the revealed entry matches its original receipt.
+The result lists which links you could check and what still needs the full record.
+
 ## 3.32.0 · Check the dates and reveals of sealed trials
 
 The [record reader](docs/record.md#sealed-attempts) checks that an outside trial starts

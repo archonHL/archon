@@ -130,6 +130,46 @@ def write(tmp_path, lines, name='record.jsonl'):
     return path
 
 
+def test_receipt_checks_the_lines_it_can_see_and_the_reveal(tmp_path, capsys):
+    when = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    end = when + timedelta(hours=4, days=windows.FORWARD_DAYS)
+    shared = dict(store='public-book', commitment=record.sha256(SALT + b'{"interval":"4h"}'))
+    path = write(tmp_path, [
+        ('genesis', {'prior_groups': {}}, when),
+        ('submission', dict(shared, archived=True, bound=True, submitter='a' * 32), when),
+        ('register', {'procedure_hash': PROC}, when),
+        ('submission-open', dict(shared, start_utc='2000-01-01T04:00Z', end_utc=end.strftime('%Y-%m-%dT%H:00Z')), when),
+        ('submission-close', dict(shared, opening=4, salt=SALT.hex(), body={'interval': '4h'},
+                                  report_sha256='b' * 64, posts_sha256='c' * 64), end)])
+
+    def item(line):
+        shown = {k: v for k, v in json.loads(line).items() if k not in ('salt', 'body')}
+        return dict(shown, line=line, sha256=record.sha256(line.encode()), name=None, subject=None, procedure_hash=None)
+
+    _, receipt, _, opened, closed = map(item, path.read_text().splitlines())
+    page = dict(total=3, page=1, pages=1, per=50, note='Example', chain_head_sha256=closed['sha256'],
+                records=[closed, opened, receipt])
+    timeline = tmp_path / 'timeline'
+    timeline.write_text(json.dumps(page))
+    assert main(['receipt', str(timeline)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['adjacent_links'] == 1 and result['reveal_verified'] and result['opening'] == 4
+    assert result['posts_sha256'] == closed['posts_sha256'] and 'full_chain' in result['unverified']
+    for change in ({'records': [closed, opened]}, {'page': True}, {'procedure': {}},
+                   {'chain_head_sha256': opened['sha256']}, {'records': [closed, opened, dict(receipt, bound=1)]},
+                   {'records': [closed, opened, dict(receipt, seq=2.0)]},
+                   {'records': [dict(closed, line=closed['line'] + ' '), opened, receipt]}):
+        with pytest.raises(record.RecordError):
+            record.verify_receipt({**page, **change})
+    for change in ({'salt': '00'}, {'opening': 4.0}, {'prev_sha256': PROC}, {'written_utc': '9999-01-01T00:00:00Z'},
+                   {'seq': 8, 'prev_sha256': receipt['sha256']}, {'seq': 8, 'prev_sha256': opened['prev_sha256']}):
+        altered = item(json.dumps({**json.loads(closed['line']), **change}, sort_keys=True, separators=(',', ':')))
+        timeline.write_text(json.dumps(dict(page, records=[altered, opened, receipt], chain_head_sha256=altered['sha256'])))
+        assert main(['receipt', str(timeline)]) == 1
+        said = capsys.readouterr()
+        assert not said.out and 'refused' in said.err and SALT.hex() not in said.err
+
+
 def base(tmp_path):
     start, end = windows.opening(int(OPENED.timestamp() * 1000), BAR)
     return [('genesis', {'prior_groups': {STORE: 2}}, OPENED),

@@ -392,6 +392,9 @@ def parser() -> argparse.ArgumentParser:
     ve.add_argument('--bodies', type=Path, metavar='DIR',
                     help='the whole verdicts (default: verdicts/ beside the record, if present)')
 
+    receipt = sub.add_parser('receipt', help='check a completed outside trial against its sealed receipt')
+    receipt.add_argument('timeline', type=Path, metavar='TIMELINE', help='the JSON timeline for one outside trial')
+
     rv = sub.add_parser('verify-reveal', help='check a revealed salt and body against a commitment')
     rv.add_argument('commitment', metavar='DIGEST', help='the SHA256 digest, as 64 hexadecimal characters')
     rv.add_argument('--salt-file', type=Path, required=True, help='the raw salt bytes, used without trimming')
@@ -410,12 +413,18 @@ def run(args: argparse.Namespace) -> int:
         data = json.loads(args.file.read_text(encoding='utf-8'), object_pairs_hook=record.unique_fields)
         print(json.dumps(book.replay(data), allow_nan=False))
         return 0
-    if args.command == 'panel':
+    if args.command in ('panel', 'receipt'):
         def read(path):
-            value = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=record.unique_fields)
+            try:
+                value = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=record.unique_fields)
+            except RecursionError:
+                raise ValueError('the JSON file is nested too deeply') from None
             if not isinstance(value, dict):
                 raise ValueError(f'{path} needs a JSON object')
             return value
+        if args.command == 'receipt':
+            print(json.dumps(record.verify_receipt(read(args.timeline)), allow_nan=False))
+            return 0
         result = panel.verify(read(args.timeline), args.archive, read(args.book) if args.book else None,
                               procedure=args.procedure, selection=args.selection, history=args.history,
                               screen=read(args.screen) if args.screen else None)

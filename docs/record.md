@@ -206,6 +206,27 @@ hexadecimal characters. Checking
 these fields alone tells you nothing about the contents of a report or the timing
 of individual posts. The trial lines leave the original count of attempts unchanged.
 
+### Check one completed outside trial
+
+Outside entries are not yet open. Once a trial has a score, save its timeline using
+the number on the `submission-open` line. Replace 42 with that number.
+
+```sh
+curl -fsS 'https://app.archon.quest/api/desk/timeline?trial=42' -o timeline
+archon-judge receipt timeline
+```
+
+The second command runs offline. It needs all three original lines and their summaries on
+one page. It checks each fingerprint, the dates and the revealed entry against the receipt.
+It refuses a closing time later than your computer’s current UTC time. An open trial or one
+without a score has no reveal to check.
+
+The JSON result gives the opening number, track, alias, dates, commitment and fingerprints
+of the report and any post log. `adjacent_links` counts consecutive pairs checked directly.
+Other lines can fall between these three. To check the entire chain and its head, run
+`verify` on a complete record. The timeline alone cannot establish who signed, how many
+attempts there were or what the report and posts contain.
+
 ## Checking a revealed commitment
 
 A commitment lets someone fix an idea today and show it later. They publish a fingerprint of the idea

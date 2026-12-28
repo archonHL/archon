@@ -25,7 +25,7 @@ import hmac
 import json
 import math
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -93,6 +93,66 @@ def verify_reveal(commitment: str, salt: bytes, body: bytes) -> None:
 
 def _check_trials(found) -> dict:
     return submission_windows(found, windows.FORWARD_DAYS, windows.INPUT_GRACE_DAYS, windows.width_ms)
+
+
+def _receipt_line(item: dict, kind: str) -> dict:
+    line = item['line']
+    if not isinstance(line, str) or sha256(line.encode()) != item['sha256']:
+        raise RecordError(f'{kind} differs from its fingerprint')
+    row = json.loads(line, object_pairs_hook=unique_fields)
+    if (not isinstance(row, dict) or row.get('kind') != kind
+            or json.dumps(row, sort_keys=True, separators=(',', ':'), allow_nan=False) != line
+            or type(row['seq']) is not int or row['seq'] < 2
+            or not re.fullmatch('[0-9a-f]{64}', row['prev_sha256'])):
+        raise RecordError(f'expected the original {kind} line')
+    shown = {k: v for k, v in row.items() if k not in ('salt', 'body')}
+    shown.update(subject=None, procedure_hash=None, name=None, sha256=item['sha256'], line=line)
+    # JSON distinguishes true, 1 and 1.0 even where Python equality does not.
+    if fingerprint(item) != fingerprint(shown):
+        raise RecordError(f'{kind} differs from its summary')
+    return row
+
+
+def verify_receipt(timeline: dict) -> dict:
+    """Check the three published lines of one completed outside trial, including any direct links."""
+    try:
+        if (not isinstance(timeline, dict)
+                or set(timeline) != {'records', 'total', 'page', 'pages', 'per', 'chain_head_sha256', 'note'}
+                or any(type(timeline[k]) is not int for k in ('total', 'page', 'pages', 'per'))
+                or (timeline['total'], timeline['page'], timeline['pages']) != (3, 1, 1)
+                or not 3 <= timeline['per'] <= 100 or not isinstance(timeline['note'], str)
+                or not re.fullmatch('[0-9a-f]{64}', timeline['chain_head_sha256'])
+                or not isinstance(timeline['records'], list) or len(timeline['records']) != 3):
+            raise RecordError('supply the complete timeline for one closed outside trial')
+        kinds = ('submission', 'submission-open', 'submission-close')
+        items = timeline['records'][::-1]
+        rows = [_receipt_line(item, kind) for item, kind in zip(items, kinds)]
+        receipt, opened, closed = rows
+        if not receipt['seq'] < opened['seq'] < closed['seq']:
+            raise RecordError('the outside trial is out of order')
+        # A missing predecessor has a known fingerprint, even though we cannot check its contents.
+        known = {item['seq']: item['sha256'] for item in items}
+        links = 0
+        for item in items:
+            previous = item['seq'] - 1
+            links += previous in known
+            if known.setdefault(previous, item['prev_sha256']) != item['prev_sha256']:
+                raise RecordError('two consecutive lines do not link')
+        head = timeline['chain_head_sha256']
+        if len(set(known.values())) != len(known) or head in known.values() and head != known[closed['seq']]:
+            raise RecordError('the fingerprints contradict the line numbers or head')
+        submission_counts(rows)
+        if _submission_time(closed['written_utc']) > datetime.now(timezone.utc):
+            raise RecordError('the recorded close is still in the future')
+    except RecordError:
+        raise
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
+        raise RecordError('invalid outside trial timeline') from None
+    return {'opening': opened['seq'], 'store': receipt['store'], 'submitter': receipt['submitter'],
+            'commitment': receipt['commitment'], 'start_utc': opened['start_utc'], 'end_utc': opened['end_utc'],
+            'record_lines': len(rows), 'adjacent_links': links, 'reveal_verified': True,
+            **{k: closed[k] for k in ('report_sha256', 'posts_sha256') if k in closed},
+            'unverified': ['full_chain', 'chain_head', 'wallet_signature', 'report', 'posts']}
 
 
 def rows(data: bytes) -> list[dict]:
