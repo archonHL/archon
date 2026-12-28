@@ -584,6 +584,8 @@ def check_submission(row: dict, seen: set, earlier=()) -> None:
     fields = {'kind', 'seq', 'prev_sha256', 'written_utc', 'store', 'submitter', 'commitment'}
     if row.get('archived') is True:
         fields.add('archived')
+        if row.get('bound') is True:
+            fields.add('bound')
     if (store not in OUTSIDE or set(row) != fields
             or not isinstance(stamp, str) or not stamp.endswith(('Z', '+00:00'))
             or not isinstance(alias, str) or not re.fullmatch('[0-9a-f]{32}', alias)

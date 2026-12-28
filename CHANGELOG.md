@@ -1,5 +1,11 @@
 # What's new
 
+## 3.31.0 · Recognize wallet checks on sealed attempts
+
+The [record reader](docs/record.md#sealed-attempts) accepts receipts that say the writer
+checked the wallet signature. The receipt keeps the wallet and signature private. Older
+attempts still count, including those recorded before this check was available.
+
 ## 3.30.0 · Replay more market strategies
 
 The [reader](docs/panels.md) can check moving average crossovers, sharp price moves and
