@@ -185,6 +185,8 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
         if history:
             from . import fit
             result['history'] = fit.history(proc, prices, version, first, screen=screen)
+            if 'selection' in opened:
+                result['selection'] = fit.selected(proc, prices, version, opened, screen)
     if targets is None:
         return result
     if not fixed:

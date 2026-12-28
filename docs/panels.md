@@ -135,10 +135,31 @@ The two runs choose independently, so higher fees can change which settings win.
 `history.levels`, look under `windows` for the period, the choice in `cell`, the return and worst fall,
 and how buying and holding compared.
 
-This is a fresh calculation on the published archive. The archive can contain corrections received
-after the original test. It cannot establish the original verdict or a place in the rankings.
+The archive can contain corrections received after the original test. This calculation tells you
+what the published prices imply at the opening. It gives no place in the rankings.
 Some trials have too little earlier history to make a choice. Others can omit inputs that only an
 unchosen setting needs. The command stops in either case. You can still use `--procedure` on its own.
+
+## Check the earlier choice
+
+A trial can start hours or days after the test that chose its settings. When the opening names
+that test, `--history` also returns `selection`. Its `seq` and `sha256` identify the earlier line in
+the [record](record.md). Only a copy of the record containing that line can verify the reference.
+An older trial without a reference has no `selection` result.
+
+The reader cuts the archive back to `selection.through_utc` and compares the prices, funding and
+other market inputs for every setting with the two fingerprints in the opening. If either differs,
+`inputs_match` is false and the comparison ends there. For example, a later price can turn what
+looked like a market’s last trade into a gap in its history.
+
+With matching inputs, `levels_match` compares the complete results at both costs. `cell_match`
+compares the choice at the ordinary cost with the settings the trial used. These are exact checks.
+Even a difference in the last decimal place can change a result.
+
+The number of tries used in the test (`tested_neff`) can differ from the count at the time the
+record was written (`record_neff`). With `--screen`, use `tested_neff` to compare your figures with
+the original test. The extra `screen_match` checks the reported summary, including the benchmarks,
+R1 and S2. A match alone cannot verify the daily index prices you supplied.
 
 ## Score the history
 
@@ -172,8 +193,8 @@ Rule 5 needs an observed Bitcoin price at UTC midnight by the opening close. A l
 cannot supply that evidence. If the archive lacks it, you can still use `--history` alone.
 Under every rule, a gap in the required Bitcoin prices stops the calculation.
 
-Your inputs stay on your computer. This result cannot authenticate the original trial count,
-the original index data or any place in the rankings.
+Your inputs stay on your computer. The screen cannot authenticate the index data or give a
+place in the rankings. Without the earlier reference, you also need an independent count of tries.
 
 ## Use your own weights
 

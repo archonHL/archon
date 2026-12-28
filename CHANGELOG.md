@@ -1,5 +1,11 @@
 # What's new
 
+## 3.18.0 · Trace a trial’s settings to the test that chose them
+
+When an opening names the earlier test, [check its settings](docs/panels.md#check-the-earlier-choice)
+on the closes available then. The reader checks both market files against that earlier test before
+comparing the results. Older openings keep their original evidence.
+
 ## 3.17.0 · Score the history of a rule 5 trial
 
 [Compare the historical returns](docs/panels.md#score-the-history) with Bitcoin, the S&P 500

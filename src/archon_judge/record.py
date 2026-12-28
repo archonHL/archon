@@ -228,6 +228,12 @@ def _check_opening(r: Mapping, procedure: Mapping | None, at: str) -> None:
         raise RecordError(f'{at}: a window not {windows.FORWARD_DAYS} days long')
     if _ms(r['written_utc']) >= r['start_ms']:
         raise RecordError(f'{at}: a window written after its first bar')
+    if 'selection' in r:
+        try:
+            if not valid_selection(r['selection'], r):
+                raise ValueError
+        except (KeyError, AttributeError, ValueError, TypeError, OverflowError) as exc:
+            raise RecordError(f'{at}: invalid selection evidence') from exc
     if procedure is not None:
         try:
             windows.check_cell(procedure, r['cell'])
@@ -374,6 +380,8 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
             if r['procedure_hash'] not in registered:
                 raise RecordError(f'{at}: a window on a procedure not registered')
             _check_opening(r, registered[r['procedure_hash']], at)
+            if 'selection' in r and not matches_selection(found, r):
+                raise RecordError(f'{at}: the selection differs from its earlier verdict')
             if any(w['procedure_hash'] == r['procedure_hash'] for w in opened.values()):
                 raise RecordError(f'{at}: the procedure already has an open window')
             if r['procedure_hash'] in closed_at and r['start_ms'] <= closed_at[r['procedure_hash']]:
@@ -472,3 +480,68 @@ def early_floor(days: int, total_pct: float, bets: float, psr_p: float) -> bool:
     """Whether a book clears the Early floor: tested span, independent bets, annualised return and luck-test p-value."""
     return (days >= EARLY_MIN_DAYS and bets >= EARLY_MIN_BETS and psr_p < EARLY_MAX_P
             and annual_return_pct(total_pct, days) >= EARLY_MIN_ANNUAL_PCT)
+
+
+def fingerprint(value) -> str:
+    """The record's canonical JSON, before the newline."""
+    data = json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def screen_digest(numbers: dict) -> str:
+    """The screen on the verdict line, separate from its dated series and fitted levels."""
+    return fingerprint({k: numbers[k] for k in ('standard_version', 'r1', 's2', 'benchmarks', 'listable', 'disclosure')})
+
+
+def _trial_time(stamp: str) -> datetime:
+    return datetime.fromisoformat(stamp.removesuffix('Z') + '+00:00' if stamp.endswith('Z') else stamp)
+
+
+def selection(source: dict, opened: dict) -> dict | None:
+    """Bind only the actual earlier verdict that chose the last ordinary cell. Older or incomplete
+    verdicts still trade their original choice without an assertion about its historical inputs.
+    """
+    try:
+        doc = source['verdict']
+        store, levels = doc['store'], doc['levels']
+        last = levels[str(standard.FEE_BPS)]['windows'][-1]
+        end = store['last_close_utc']
+        if (source['kind'] != 'verdict' or doc['standard_version'] != 3
+                or source['procedure_hash'] != doc['procedure_hash'] or source['procedure_hash'] != opened['procedure_hash']
+                or source['store'] != store['venue'] or source['store'] != opened['venue']
+                or 'signals' in store or 'cohort' in store
+                or last['end'] != end or fingerprint(last['cell']) != fingerprint(opened['cell'])
+                or not _trial_time(end) <= _trial_time(source['written_utc']) <= _trial_time(opened['written_utc'])):
+            return None
+        proof = {'seq': source['seq'], 'sha256': fingerprint(source), 'through_utc': end,
+                 'panel_sha256': store['panel_sha256'], 'inputs_sha256': store['inputs_sha256'],
+                 'tested_neff': doc['s2']['neff'], 'record_neff': source['s2']['neff'],
+                 'levels_sha256': fingerprint(levels), 'screen_sha256': screen_digest(doc)}
+        return proof if valid_selection(proof, opened) else None
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError, OverflowError, RecursionError):
+        return None
+
+
+def valid_selection(proof: dict, opened: dict) -> bool:
+    """A closed pair can present a reference. Only the record can establish its source."""
+    hashes = ('sha256', 'panel_sha256', 'inputs_sha256', 'levels_sha256', 'screen_sha256')
+    counts = ('seq', 'tested_neff', 'record_neff')
+    if not isinstance(proof, dict) or proof.keys() != {*hashes, *counts, 'through_utc'}:
+        return False
+    return (all(type(proof[k]) is int and proof[k] > 0 for k in counts) and proof['seq'] < opened['seq']
+            and (proof['seq'] + 1 != opened['seq'] or 'prev_sha256' not in opened or proof['sha256'] == opened['prev_sha256'])
+            and all(isinstance(proof[k], str) and re.fullmatch('[0-9a-f]{64}', proof[k]) for k in hashes)
+            and isinstance(proof['through_utc'], str)
+            and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z', proof['through_utc']) is not None
+            and _trial_time(proof['through_utc']) <= _trial_time(opened['written_utc']))
+
+
+def matches_selection(rows, opened: dict) -> bool:
+    """Check the candidate against the exact earlier record, even after another verdict arrives."""
+    try:
+        proof = opened['selection']
+        if not valid_selection(proof, opened) or proof['seq'] > len(rows):
+            return False
+        return selection(rows[proof['seq'] - 1], opened) == proof
+    except (KeyError, AttributeError, ValueError, TypeError, OverflowError):
+        return False

@@ -7,7 +7,7 @@ from sys import float_info
 
 import numpy as np
 
-from . import market, score
+from . import market, record, score
 from .market import (
     Procedure,
     Panel,
@@ -234,7 +234,10 @@ def _sessions(screen: dict) -> dict[int, float]:
 
 def history(proc: Procedure, panel: Panel, version: int, first: int, *, screen: dict | None = None) -> dict:
     """A fresh calculation on the archive, ending at the opening close of the trial."""
-    prices = through_opening(panel, first)
+    return _history(proc, through_opening(panel, first), version, screen)
+
+
+def _history(proc, prices, version, screen):
     if screen is not None:
         closes = _sessions(screen)
         btc = score.btc_closes(prices)
@@ -251,6 +254,31 @@ def history(proc: Procedure, panel: Panel, version: int, first: int, *, screen: 
         )
         result['levels'] = numbers.pop('levels')
         result['screen'] = numbers
+    return result
+
+
+def selected(proc: Procedure, panel: Panel, version: int, opened: dict, screen: dict | None) -> dict:
+    """Compare the earlier fit only when the archive still contains the exact inputs it used."""
+    proof = opened['selection']
+    result = {k: proof[k] for k in ('seq', 'sha256', 'through_utc', 'tested_neff', 'record_neff')}
+    result['inputs_match'] = False
+    cutoff = int(record._ms(proof['through_utc']))
+    end = int(np.searchsorted(panel.grid, cutoff))
+    if end < 1 or end >= len(panel.grid) or panel.grid[end] != cutoff:
+        return result
+    earlier = through_opening(panel, end)
+    if (any(getattr(earlier, key, None) is None for key in proc.panel_inputs)
+            or earlier.digest() != proof['panel_sha256']
+            or earlier.inputs_digest(proc.panel_inputs) != proof['inputs_sha256']):
+        return result
+    result['inputs_match'] = True
+    fitted = _history(proc, earlier, version, screen)
+    levels = fitted['levels']
+    result['levels_match'] = record.fingerprint(levels) == proof['levels_sha256']
+    choice = levels[str(FEE_BPS)]['windows'][-1]['cell']
+    result['cell_match'] = record.fingerprint(choice) == record.fingerprint(opened['cell'])
+    if screen is not None:
+        result['screen_match'] = record.screen_digest(fitted['screen']) == proof['screen_sha256']
     return result
 
 

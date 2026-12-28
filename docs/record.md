@@ -127,6 +127,9 @@ checked by the rules it was judged under.
 - A trial was written down before its first price, starts at the strategy's next close and runs for
   exactly 50 days.
 - It trades one of the settings the strategy was registered with.
+- When the opening identifies the test that chose its settings, that test came first and
+  used the same strategy and market. The reader checks the line, the settings and each
+  [fingerprint in the opening](panels.md#check-the-earlier-choice).
 - A strategy has one trial at a time. The next can start only after the last one's result is written.
 - A trial closes only after its end, and it's compared with the strategy's latest verdict.
 - The strategy was thrown out exactly when the rules say so: when it fell past the line drawn from its
