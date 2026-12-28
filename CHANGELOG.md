@@ -1,5 +1,10 @@
 # What's new
 
+## 3.12.1 · Faster replays of recent windows
+
+A replay calculates volatility from its first decision onward. That decision still uses the full
+price history it needs. An earlier window can reuse the same prices and recover the full series.
+
 ## 3.12.0 · Replay a strategy limited to first-party perpetuals
 
 [Check which markets a rule may use](docs/panels.md#which-markets-can-the-rule-use) when an archive

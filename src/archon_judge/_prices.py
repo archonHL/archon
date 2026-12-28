@@ -256,14 +256,32 @@ def _inverse(vol: np.ndarray) -> np.ndarray:
         return np.nan_to_num(1 / vol, posinf=0.0)
 
 
-def volatility(panel: Panel, bars: int, halflife: float | None = None) -> np.ndarray:
+def volatility(panel: Panel, bars: int, halflife: float | None = None, first: int = 0) -> np.ndarray:
     """Annualised standard deviation of each market's last ``bars`` log returns at every boundary (NaN before),
-    exponentially weighted with ``halflife`` bars when one is given."""
+    exponentially weighted with ``halflife`` bars when one is given. A replay starting at ``first`` only needs
+    that row and later. Keep the full lookback and reduce each window in the original order."""
+    back = max(0, first - bars)
     with np.errstate(invalid='ignore', divide='ignore'):
         r = np.diff(np.log(panel.close), axis=0)
     out = np.full(panel.close.shape, np.nan)
-    out[1:] = _rolling(r, bars, lambda runs, axis: _std(runs, halflife))
+    out[back + 1:] = _rolling(r[back:], bars, lambda runs, axis: _std(runs, halflife))
     return out * math.sqrt(stores.bars_per_day(panel.interval) * YEAR_DAYS)
+
+
+def _window_volatility(proc: Procedure, panel: Panel, first: int, paths: dict) -> tuple[int, np.ndarray]:
+    """Share a suffix across windows, cells and fees. An earlier request makes the whole series once."""
+    con = proc.construction
+    key = ('volatility', _bars(con['vol_days'], proc.interval), _halflife(con, stores.bars_per_day(proc.interval)))
+    if key in paths:
+        start, vol = paths[key]
+        if start <= first:
+            return start, vol
+        del paths[key]
+        first = 0
+    if first <= key[1]:  # The first complete window already covers everything.
+        first = 0
+    paths[key] = first, volatility(panel, *key[1:], first)
+    return paths[key]
 
 
 def _book_vol(ret: np.ndarray, t: int, bars: int, w: np.ndarray, interval: str, halflife: float | None = None) -> float:

@@ -34,12 +34,12 @@ from ._prices import (
     _period,
     _queue,
     _std,
+    _window_volatility,
     btc_trend,
     burst_exposure,
     from_row,
     stretch,
     universe,
-    volatility,
 )
 from .definition import (
     CLASSES,
@@ -968,21 +968,13 @@ def exposure(
         G = gate_open(proc, panel, memo['universe'])
         memo['gates'] = None if G is None else _packed(G)
         memo['vol'] = None
-        if 'vol_days' in con:
-            key = (
-                'volatility',
-                _bars(con['vol_days'], proc.interval),
-                _halflife(con, stores.bars_per_day(proc.interval)),
-            )
-            paths = memo.setdefault('paths', {})
-            if key not in paths:
-                paths[key] = volatility(panel, *key[1:])
-            memo['vol'] = paths[key]
         memo['breadth'] = (
             breadth(panel, _bars(con['breadth_days'], proc.interval), memo['universe'])
             if con.get('breadth_days')
             else None
         )
+    if 'vol_days' in proc.construction and i0 < memo.get('vol_start', len(panel.grid)):
+        memo['vol_start'], memo['vol'] = _window_volatility(proc, panel, i0, memo.setdefault('paths', {}))
     cell, G = json.dumps(params, sort_keys=True), memo['gates']
     if proc.family in RANKED:
         if (cell, i0, i1) not in memo:  # a book that ends on a boundary also enters the window starting there
