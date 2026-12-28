@@ -400,6 +400,9 @@ class BenchmarkUnavailable(StandardError):
     """A counted comparison that needs more data or the original replay before it can produce a verdict."""
 
 
+SPX = 'spx'
+
+
 def btc_closes(panel: Panel) -> dict[int, float]:
     """BTC's close at each UTC midnight of the panel while it trades, by day (ms). Empty for a store without BTC."""
     if BTC not in panel.names:

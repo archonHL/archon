@@ -1,5 +1,12 @@
 # What's new
 
+## 3.39.0 · Build a study from closes and funding
+
+`study.source` pairs each price move with the funding paid over the same
+period. Supply price and funding coverage separately. A gap in either
+removes that market from the sample. You can include index closes and
+choose how to treat each series’ average return.
+
 ## 3.38.1 · Simulate a portfolio after one part loses all its capital
 
 In a rule 5 study, money allocated to a sleeve that has lost all its capital

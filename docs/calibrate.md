@@ -14,7 +14,7 @@ python3 -m venv .venv
 python -m pip install '.[replay]'
 ```
 
-Run the four Python examples in order in one session or save them together as a single script.
+Run the five Python examples in order in one session or save them together as a single script.
 They create their own data and reuse arrays from earlier examples. [Replaying a closed trial](panels.md#try-the-first-closed-trial)
 uses two files from that trial.
 
@@ -72,6 +72,46 @@ select with `planted`. Keep benchmark columns at zero in that mask. The example 
 often a row clears the cut for each trial count. Changing the random seed changes the paths. A simulated
 pass tells you about the test you ran. It does not establish a strategy's live return.
 
+## Start with closes and funding
+
+If you have prices, use `study.source` to make the paired rows. Here each market has a close
+every four hours. The third market has one gap in its funding history, so it drops out.
+The other two markets and the index give us three columns for each of two complete days.
+
+```python
+from archon_judge import study
+
+grid = 1_704_240_000_000 + np.arange(13) * (score.DAY_MS // 6)  # Starts at midnight UTC on 3 January 2024.
+close = 100.0 + np.arange(13)[:, None] * np.array([1.0, 2.0, 3.0])
+paid = np.full(close.shape, 0.0001)
+observed = np.ones(close.shape, bool)
+known = np.ones(close.shape, bool)
+known[4, 2] = False
+known[-1] = False
+first = np.zeros(3, int)
+daily, charges, labels = study.source(
+    ["BTC", "other", "third"], grid, close, paid, interval="4h", since_ms=grid[0],
+    first=first, last=np.full(3, 12), funded=first, observed=observed, funding_known=known,
+    spx={grid[0]: 100.0, grid[6]: 102.0, grid[12]: 101.0},
+)
+assert labels == ["BTC", "other", "spx"] and daily.shape == charges.shape == (2, 3)
+```
+
+Give UTC times in milliseconds. For each market, `first`, `last` and `funded` are the row numbers
+of its first close, last close and first funded move, starting at zero. A price needs an observation
+at every close, including both ends. Funding on row `i` covers the move to row `i + 1`, so the
+last row needs no payment. Supply both Boolean arrays. A trading flag cannot tell you whether
+the funding is known. At least two markets must cover the whole span.
+
+By default each step runs from one UTC midnight to the next, starting on or after `since_ms`.
+Use `step_ms` for another whole number of bars. Give each S&P 500 close the stamp of the UTC
+midnight after its session. Weekends and holidays carry the previous session's close. Omit
+`spx` to leave the index out. An incomplete index raises `ValueError`.
+
+The default `drift="removed"` subtracts each column's mean log return, including the index's.
+Use `"kept"` to keep the original moves or `"flipped"` to reverse the mean. Funding stays the
+same. For a daily study, pass `labels, daily, charges` after the rule in `study.run`.
+
 ## How often does a rule pass?
 
 Try a rule on several simulated histories. This example keeps the three made-up series from above,
@@ -79,8 +119,6 @@ removes the average move from each column and charges funding on the two markets
 one day's log returns with funding over that same day. The order of the names must match the columns.
 
 ```python
-from archon_judge import study
-
 rule = dict(family="momentum", interval="1d", grid=[dict(n=4), dict(n=11)],
             metric="window_wins", construction=dict(kind="equal"), warmup_days=41, sides="long")
 names = ["BTC", "other", "spx"]

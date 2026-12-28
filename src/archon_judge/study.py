@@ -6,12 +6,45 @@ import math
 from collections.abc import Callable, Sequence
 from functools import partial
 from sys import float_info
+from types import SimpleNamespace
 
 import numpy as np
 
 from . import calibrate, fit, market, score
 
 Observer = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, float]]
+
+
+def source(names: Sequence[str], grid: np.ndarray, close: np.ndarray, funding: np.ndarray, *,
+           first: np.ndarray, last: np.ndarray, funded: np.ndarray, interval: str,
+           observed: np.ndarray, funding_known: np.ndarray, since_ms: int, step_ms: int = score.DAY_MS,
+           drift: str = 'removed', spx: dict[int, float] | None = None) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """Pair log moves with the funding paid between UTC boundaries, then return both arrays and the labels."""
+    if (isinstance(names, str) or not all(isinstance(n, str) and n for n in names)
+            or len(set(names)) != len(names) or score.SPX in names):
+        raise ValueError('supply distinct market names and give the index separately')
+    if (not isinstance(grid, np.ndarray) or grid.ndim != 1 or grid.dtype.kind != 'i'
+            or np.ma.is_masked(grid) or np.any(grid[1:] <= grid[:-1])
+            or any(isinstance(v, bool) or not isinstance(v, (int, np.integer)) for v in (since_ms, step_ms))):
+        raise ValueError('supply increasing UTC closes and times in integer milliseconds')
+    if any(not isinstance(a, np.ndarray) or a.shape != (len(names),) or a.dtype.kind not in 'iu'
+           or np.ma.is_masked(a) for a in (first, last, funded)):
+        raise ValueError('give the first, last and first funded row for each market')
+    if any(not isinstance(a, np.ndarray) or a.shape != (len(grid), len(names)) or a.dtype.kind not in 'iuf'
+           or np.ma.is_masked(a) for a in (close, funding)):
+        raise ValueError('supply matching prices and funding for every row and market')
+    if any(a is None or np.ma.is_masked(a) for a in (observed, funding_known)):
+        raise ValueError('the source needs separate price and funding coverage')
+    if interval not in ('1h', '2h', '4h', '1d') or drift not in calibrate.DRIFT:
+        raise ValueError('unknown bar interval or drift treatment')
+    panel = SimpleNamespace(names=names, grid=grid, close=close, funding=funding, first=first, last=last,
+                            funded=funded, interval=interval, observed=observed, funding_known=funding_known,
+                            settlement_sha256=None)
+    with np.errstate(over='ignore', invalid='ignore', divide='ignore'):
+        ret, paid, labels = calibrate._source(panel, since_ms, step_ms, drift, spx)
+    if not np.isfinite(ret).all() or not np.isfinite(paid).all():
+        raise ValueError('the selected markets need positive closes and finite funding')
+    return ret, paid, labels
 
 
 def _panel(rule, closes, funding, names):

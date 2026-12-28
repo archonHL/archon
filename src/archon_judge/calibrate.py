@@ -1,11 +1,12 @@
 """Block resampling, simulated prices with funding and summaries of repeated tests."""
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 
 import numpy as np
 
-from . import record, score as standard
+from . import record, score as standard, windows as stores
 
 N_STAR = 30
 WARM_DAYS = 60
@@ -26,6 +27,85 @@ BISECTIONS = 4  # delta to within 0.000125
 
 
 PBAR_TOL = 0.003  # 0.3% of market-days long: under 2%/yr of drift left in the hold at delta 0.016
+
+
+DRIFT = {'removed': 1, 'kept': 0, 'flipped': 2}  # multiples of each market's mean log return taken out of the source
+
+
+class IncompleteSPX(ValueError):
+    pass
+
+
+def _historical_spx_returns(marks: np.ndarray, closes: dict[int, float]) -> np.ndarray:
+    first_year = int(min(standard.NYSE_CLOSED)[:4])
+    earliest = int(datetime(first_year, 1, 1, tzinfo=timezone.utc).timestamp()) * 1000
+    if not standard.nyse_covers(int(marks[-1])) or standard.last_session(int(marks[0])) <= earliest:
+        raise IncompleteSPX('the historical S&P 500 source span exceeds the supported NYSE calendar')
+    sessions = [standard.last_session(int(mark)) for mark in marks]
+    levels = []
+    for stamp in sessions:
+        close = closes.get(stamp)
+        if close is None or not math.isfinite(close) or close <= 0:
+            raise IncompleteSPX(f'the S&P 500 closes do not cover the source span: '
+                                f'no valid close stamped {standard.utc(stamp)}')
+        levels.append(close)
+    values = np.asarray(levels)
+    with np.errstate(over='ignore', under='ignore', divide='ignore'):
+        moves = np.log(values[1:] / values[:-1])
+    if not np.isfinite(moves).all():
+        raise IncompleteSPX('the historical S&P 500 source produced a non-finite return')
+    return moves
+
+
+def _source(panel, since_ms: int, step_ms: int = standard.DAY_MS, drift: str = 'removed',
+           spx: dict[int, float] | None = None) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """Log returns and the funding paid over each step, for markets live throughout, and their names.
+
+    Steps run between boundaries ``step_ms`` apart (UTC midnights unless a caller
+    asks for another bar width) from ``since_ms`` to the panel's last; a market qualifies when it
+    trades and owes funding over every one of them. ``drift`` is what becomes of each market's
+    mean log return: ``removed`` (zero mean log return), ``kept`` (the market the source lived through)
+    or ``flipped`` (its mirror, a fall for a rise). A desk built on them names BTC as the source does, and the
+    S&P 500's ``spx`` closes, when given, are one more column named ``standard.SPX``, its
+    drift treated alike, so R1 and S2 judge each desk against the same draw of BTC and the S&P 500.
+    """
+    masks = (panel.observed, panel.funding_known)
+    causal = panel.settlement_sha256 is not None or any(mask is not None for mask in masks)
+    if causal:
+        shape = (len(panel.grid), len(panel.names))
+        if any(not isinstance(mask, np.ndarray) or mask.dtype != bool or mask.shape != shape for mask in masks):
+            raise ValueError('the causal source needs price and funding coverage for every bar and market')
+        if step_ms <= 0:
+            raise ValueError('the causal source grid needs a positive step')
+    mid = np.flatnonzero((panel.grid % step_ms == 0) & (panel.grid >= since_ms))
+    if len(mid) < 2:
+        raise ValueError('the source panel has fewer than two bar boundaries after the start')
+    a, b = mid[0], mid[-1]
+    eligible = (panel.first <= a) & (panel.funded <= a) & (panel.last >= b)
+    if causal:
+        width = stores.width_ms(panel.interval)
+        if (step_ms % width or panel.grid[a] - since_ms >= step_ms or panel.grid[-1] - panel.grid[b] >= step_ms
+                or np.any(np.diff(panel.grid[a:b + 1]) != width)):
+            raise ValueError('the causal source grid does not cover every requested step')
+        # A causal panel carries stale marks to its end. Funding at row i covers the move to i + 1.
+        eligible &= panel.observed[a:b + 1].all(axis=0) & panel.funding_known[a:b].all(axis=0)
+    keep = np.flatnonzero(eligible)
+    if len(keep) < 2:
+        raise ValueError('fewer than two markets trade over the whole source span')
+    ret = np.diff(np.log(panel.close[mid][:, keep]), axis=0)
+    paid = np.vstack([np.zeros(len(keep)), np.cumsum(panel.funding[:, keep], axis=0)])
+    fund, names = paid[mid[1:]] - paid[mid[:-1]], [panel.names[j] for j in keep]
+    if spx is not None and (causal or spx):
+        marks = panel.grid[mid]
+        if causal or step_ms == standard.DAY_MS:
+            # The index is stamped at UTC midnight. Include the actual opening even on shorter steps.
+            moves = _historical_spx_returns(marks - marks % standard.DAY_MS, spx)
+        else:
+            moves = standard.spx_returns(marks[1:], spx)
+        if moves is None:
+            raise ValueError('the S&P 500 closes do not cover the source span')
+        ret, fund, names = np.column_stack([ret, moves]), np.column_stack([fund, np.zeros(len(fund))]), [*names, standard.SPX]
+    return ret - DRIFT[drift] * ret.mean(axis=0), fund, names
 
 
 def stationary(rng: np.random.Generator, length: int, rows: int, block: float = 10.0) -> np.ndarray:
