@@ -92,10 +92,14 @@ strategies on first-party Hyperliquid perpetuals with no extra fee. The strategy
 breakout, follow a simple moving average or momentum, or trade mean reversion. It can name specific
 markets and wait one bar before trading.
 
-Rule 5 supports one filter, `btc_sma`. It allows a long decision only when Bitcoin closes above
-its simple moving average over the registered number of days. The reader needs the BTC column
-even when the strategy trades other markets. The average includes carried Bitcoin prices during
-a gap. Each market the strategy trades still needs an executable price.
+Rule 5 supports two filters. When a strategy uses both, both must pass at the decision close.
+
+- `btc_sma` requires Bitcoin to close above its simple moving average over the registered number
+  of days. The reader needs the BTC column even when the strategy trades other markets. The
+  average includes carried Bitcoin prices during a gap.
+- `breadth` requires at least `min_pct` percent of the eligible markets to close above their own
+  simple moving averages. A market counts only if the strategy includes it, it has enough history
+  and it traded at that close. If none qualify, the filter stays closed.
 
 With `lag` set to 1, the strategy acts on a decision at the next close. Both closes must allow trading.
 A missed decision does not carry over to the first close after a gap. At each January or July boundary

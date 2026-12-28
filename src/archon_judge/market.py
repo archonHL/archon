@@ -85,6 +85,7 @@ class Panel:
     observed: np.ndarray | None = None
     events: dict[int, tuple[int, float]] = field(default_factory=dict)
     funding_known = None
+    replayed = None
     strict = False
 
     @cached_property
@@ -189,7 +190,7 @@ def gate_open(proc: Procedure, panel: Panel, allowed: np.ndarray, lo: int = 0) -
             with np.errstate(invalid='ignore'):
                 G *= (breadth(panel, bars, allowed, lo) * 100 >= g['min_pct'])[:, None]
         else:
-            paid = _running(panel.funding)
+            paid, _ = _running(panel, 'funding', lambda r: panel.funding[r:])
             trail, s = np.full(G.shape, np.inf), max(lo, bars)
             if bars < T:
                 trail[s - lo :] = paid[s:T] - paid[s - bars : T - bars]
@@ -197,10 +198,6 @@ def gate_open(proc: Procedure, panel: Panel, allowed: np.ndarray, lo: int = 0) -
             permitted = known & (trail / g['days'] * YEAR_DAYS * 100 <= g['max_apr_pct'])
             G *= permitted
     return G
-
-
-def _running(rows: np.ndarray) -> np.ndarray:
-    return np.vstack([np.zeros((1, rows.shape[1])), np.cumsum(rows, axis=0)])
 
 
 def _weight_trade(target: np.ndarray, held: np.ndarray, fees) -> tuple[np.ndarray, float]:
@@ -542,7 +539,7 @@ def carry_exposure(
     proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, members: np.ndarray, head: np.ndarray | None = None
 ) -> np.ndarray:
     n, M = (_bars(params['days'], proc.interval), len(panel.names))
-    paid = _running(panel.funding)
+    paid, _ = _running(panel, 'funding', lambda r: panel.funding[r:])
     X, x, at = _headed(panel, i0, i1, head)
     for t in range(at, i1 + 1):
         if _due(panel, t, i0, 'week'):
@@ -550,19 +547,6 @@ def carry_exposure(
             x = _ends(j, paid[t, j] - paid[t - n, j], params['q'], M, rank_ties=_rank_ties(proc))
         X[t - i0] = x
     return X
-
-
-def breadth(panel: Panel, bars: int, allowed: np.ndarray, lo: int = 0) -> np.ndarray:
-    c, first, last = (panel.close[lo:, allowed], panel.first[allowed], panel.last[allowed])
-    T = len(panel.close)
-    sums = _running(np.nan_to_num(panel.close[:, allowed]))
-    sma, s = (np.full(c.shape, np.nan), max(lo, bars - 1))
-    sma[s - lo :] = (sums[s + 1 :] - sums[s + 1 - bars : T - bars + 1]) / bars
-    t = np.arange(lo, T)[:, None]
-    ready = (t - first[None, :] >= bars) & (t <= last[None, :])
-    count = ready.sum(axis=1)
-    with np.errstate(invalid='ignore', divide='ignore'):
-        return np.where(count > 0, (ready & (c > sma)).sum(axis=1) / count, np.nan)
 
 
 def _live(panel: Panel, members: np.ndarray, i0: int, i1: int) -> np.ndarray:
@@ -1334,6 +1318,35 @@ def recompute(opened, paper, proc, panel, version, hashes):
         raise ValueError('replay differs from the issued result in ' + ', '.join(different))
     stress = book(*args, version=version, fee_bps=STRESS_FEE_BPS)
     return {'paper': ordinary, 'stress': figures(stress, STRESS_FEE_BPS)}
+
+
+def _running(panel: Panel, name: str, rows, cols=None) -> tuple[np.ndarray, object]:
+    """The running sums of ``rows(0)``, the panel's rows from the first, under a row of zeros, and which of its columns
+    are ``cols``. A replay kept to carry on (``Replayed``) sums every column once and adds only new rows to the sums it
+    has: the same additions in the same order, so the same floats."""
+    if panel.replayed is not None:
+        return panel.replayed.running(name, rows), slice(None) if cols is None else np.flatnonzero(cols)
+    a = rows(0) if cols is None else rows(0)[:, cols]
+    return np.vstack([np.zeros((1, a.shape[1])), np.cumsum(a, axis=0)]), slice(None)
+
+
+def breadth(panel: Panel, bars: int, allowed: np.ndarray, lo: int = 0) -> np.ndarray:
+    """The share of the universe closing above its ``bars``-bar SMA at each boundary from ``lo`` on, among the markets
+    trading there with that much history (NaN where none has it)."""
+    c, first, last = panel.close[lo:, allowed], panel.first[allowed], panel.last[allowed]
+    T = len(panel.close)
+    sums, own = _running(panel, 'closes', lambda r: np.nan_to_num(panel.close[r:]), allowed)
+    sma, s = np.full(c.shape, np.nan), max(lo, bars - 1)
+    sma[s - lo:] = (sums[s + 1:, own] - sums[s + 1 - bars:T - bars + 1, own]) / bars
+    t = np.arange(lo, T)[:, None]
+    ready = (t - first[None, :] >= bars) & (t <= last[None, :])
+    if panel.observed is not None:
+        ready &= panel.observed[lo:, allowed]
+    if panel.trading is not None:
+        ready &= panel.trading[lo:, allowed]
+    count = ready.sum(axis=1)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return np.where(count > 0, (ready & (c > sma)).sum(axis=1) / count, np.nan)
 
 
 def market_exposure(proc: Procedure, params: dict, panel: Panel, members: Sequence[int] | None = None,

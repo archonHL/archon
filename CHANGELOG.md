@@ -1,5 +1,11 @@
 # What's new
 
+## 3.27.0 · Check market breadth
+
+The [reader](docs/panels.md) can check a rule 5 strategy that buys only when enough markets
+close above their moving averages. A market without a trade at that close drops out of
+the count. It can count again when trading resumes.
+
 ## 3.26.0 · Count sealed attempts
 
 The [record reader](docs/record.md#sealed-attempts) can check an outside attempt before

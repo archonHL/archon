@@ -261,8 +261,8 @@ class Procedure:
                 or set(gate) != {'kind', *GATES[gate['kind']]}
             ):
                 raise ProcedureError(f'gate {gate} must be one of {list(GATES)} with exactly its fields')
-            if self.replay and gate['kind'] != 'btc_sma':
-                raise ProcedureError('replay 5 supports only the Bitcoin moving-average filter')
+            if self.replay and gate['kind'] not in ('btc_sma', 'breadth'):
+                raise ProcedureError('replay 5 supports only the Bitcoin moving-average and breadth filters')
             if not (_count(gate['days']) and gate['days'] >= 1) or not all(
                 _number(gate[f]) for f in ('min_pct', 'max_apr_pct', 'max_fall_pct', 'level') if f in gate
             ):
