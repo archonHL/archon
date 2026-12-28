@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from archon_judge import record, standard, windows
+from archon_judge import book, record, standard, windows
 from archon_judge.__main__ import main
 
 STORE = 'hyperliquid'
@@ -134,13 +134,24 @@ def test_receipt_checks_the_lines_it_can_see_and_the_reveal(tmp_path, capsys):
     when = datetime(2000, 1, 1, tzinfo=timezone.utc)
     end = when + timedelta(hours=4, days=windows.FORWARD_DAYS)
     shared = dict(store='public-book', commitment=record.sha256(SALT + b'{"interval":"4h"}'))
+    start = int(when.timestamp() * 1000) + BAR
+    posts = dict(opening=4, commitment=shared['commitment'], markets=['ETH', 'xyz:ABC'],
+                 posts=[dict(ms=start - 1, target=[0, .5]), dict(ms=start, target=[1, 0])])
+    bars = [dict(ms=start, close=[100, 10])] + [
+        dict(ms=start + n * BAR, close=[100 + n, 11], funding=[.0001, 0]) for n in range(1, windows.FORWARD_DAYS * 6 + 1)]
+    curves = book.replay(dict(markets=posts['markets'], posts=posts['posts'], bars=bars,
+                              extra_fee_bps=[0, windows.HIP3_EXTRA_FEE_BPS]))['curves']
+    log, report = tmp_path / 'posts', tmp_path / 'report'
+    log.write_text(json.dumps(posts))
+    published = dict(posts_sha256=record.sha256(log.read_bytes()), bars=bars, curves=curves)
+    report.write_text(json.dumps(published))
     path = write(tmp_path, [
         ('genesis', {'prior_groups': {}}, when),
         ('submission', dict(shared, archived=True, bound=True, submitter='a' * 32), when),
         ('register', {'procedure_hash': PROC}, when),
         ('submission-open', dict(shared, start_utc='2000-01-01T04:00Z', end_utc=end.strftime('%Y-%m-%dT%H:00Z')), when),
         ('submission-close', dict(shared, opening=4, salt=SALT.hex(), body={'interval': '4h'},
-                                  report_sha256='b' * 64, posts_sha256='c' * 64), end)])
+                                  report_sha256=record.sha256(report.read_bytes()), posts_sha256=published['posts_sha256']), end)])
 
     def item(line):
         shown = {k: v for k, v in json.loads(line).items() if k not in ('salt', 'body')}
@@ -161,6 +172,24 @@ def test_receipt_checks_the_lines_it_can_see_and_the_reveal(tmp_path, capsys):
     checked = json.loads(capsys.readouterr().out)
     assert checked['through_line'] == 5 and checked['track_attempts'] == checked['alias_attempts'] == 1
     assert checked['unverified'] == ['wallet_signature', 'report', 'posts']
+    assert main(['receipt', str(timeline), '--record', str(path), '--posts', str(log), '--report', str(report)]) == 0
+    replay = json.loads(capsys.readouterr().out)
+    assert replay['verified_closes'] == len(bars) and replay['verified_posts'] == 2 and replay['through_line'] == 5
+    assert replay['unverified'] == ['wallet_signature', 'post_signatures', 'arrival_times', 'market_data']
+    payload, raw = report.read_bytes(), log.read_bytes()
+    for a, b in ((None, raw), (payload, None), (payload + b' ', raw), (payload, raw + b' ')):
+        with pytest.raises(record.RecordError):
+            record.verify_receipt(page, report=a, posts=b)
+    for bad_log, change in ((dict(posts, opening=4.0), {}), (dict(posts, posts=[dict(ms=1, target=[0, 0])]), {}),
+                            (dict(posts, posts=posts['posts'][1:]), {}),
+                            (posts, {'bars': bars[:-1]}), (posts, {'posts_sha256': PROC}), (posts, {'curves': curves[::-1]})):
+        raw = json.dumps(bad_log).encode()
+        payload = json.dumps({**published, 'posts_sha256': record.sha256(raw), **change}).encode()
+        line = dict(json.loads(closed['line']), posts_sha256=record.sha256(raw), report_sha256=record.sha256(payload))
+        bad = item(json.dumps(line, sort_keys=True, separators=(',', ':')))
+        with pytest.raises(record.RecordError):
+            record.verify_receipt(dict(page, records=[bad, opened, receipt], chain_head_sha256=bad['sha256']),
+                                  report=payload, posts=raw)
     data = path.read_bytes()
     newer = dict(page, chain_head_sha256=record.sha256(lines_of(path)[-1]))
     assert record.verify_receipt(newer, history=data)['alias_attempts'] == 2

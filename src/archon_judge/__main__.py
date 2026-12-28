@@ -394,6 +394,8 @@ def parser() -> argparse.ArgumentParser:
     receipt = sub.add_parser('receipt', help='check a completed outside trial against its sealed receipt')
     receipt.add_argument('timeline', type=Path, metavar='TIMELINE', help='the JSON timeline for one outside trial')
     receipt.add_argument('--record', type=Path, metavar='RECORD', help='check the lines and head in a saved record')
+    receipt.add_argument('--posts', type=Path, help='post log for this completed book, used with --report')
+    receipt.add_argument('--report', type=Path, help='book report to replay at both costs, used with --posts')
 
     rv = sub.add_parser('verify-reveal', help='check a revealed salt and body against a commitment')
     rv.add_argument('commitment', metavar='DIGEST', help='the SHA256 digest, as 64 hexadecimal characters')
@@ -423,8 +425,10 @@ def run(args: argparse.Namespace) -> int:
                 raise ValueError(f'{path} needs a JSON object')
             return value
         if args.command == 'receipt':
-            history = args.record.read_bytes() if args.record else None
-            print(json.dumps(record.verify_receipt(read(args.timeline), history=history), allow_nan=False))
+            result = record.verify_receipt(read(args.timeline), history=args.record.read_bytes() if args.record else None,
+                                           posts=args.posts.read_bytes() if args.posts else None,
+                                           report=args.report.read_bytes() if args.report else None)
+            print(json.dumps(result, allow_nan=False))
             return 0
         result = panel.verify(read(args.timeline), args.archive, read(args.book) if args.book else None,
                               procedure=args.procedure, selection=args.selection, history=args.history,

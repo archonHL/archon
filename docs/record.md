@@ -236,8 +236,35 @@ the receipts on this track through that line. `alias_attempts` counts the ones w
 this alias on the same track. Later entries leave both numbers unchanged.
 
 Use an independently kept copy. Two files rewritten together could still agree. Run
-`verify` separately to check the decisions. Neither command verifies the wallet
-signature or the contents of the outside report and posts.
+`verify` separately to check the decisions.
+
+#### Replay a completed book
+
+For a `public-book` trial, keep the two original files as supplied. Even changing a
+space changes the fingerprint. You can omit `--record` to check just the three lines
+and the replay.
+
+```sh
+archon-judge receipt timeline --record record.jsonl --posts posts --report report
+```
+
+Both files are UTF-8 JSON objects. Use the [book format](book.md#bring-your-own-closes)
+for weights, prices, funding and settlements.
+
+| File | Required fields |
+| --- | --- |
+| Post log | `opening` is the opening line number. `commitment` identifies the receipt. `markets` gives the column order for `posts` and prices. Each entry in `posts` gives `ms` and `target`. |
+| Report | `posts_sha256` is the fingerprint of the complete post log. `bars` contains every close from start through end. `curves` is the pair of cost curves returned by `book`. |
+
+A post can arrive from the time the opening line was written up to, but excluding,
+the end. It can first trade at a later close. Missing posts leave the last target
+in place. The reader takes the interval from the reveal and checks the market order
+if the entry names its markets. A market with a venue prefix such as `xyz:` pays
+the [extra fee](standard.md#costs). The last close must value all open positions.
+
+`verified_closes` and `verified_posts` count the inputs that reproduced both curves.
+The files alone cannot establish who signed, when a post arrived or where the market
+data came from. These remain under `unverified`. A matching replay awards no score.
 
 ## Checking a revealed commitment
 

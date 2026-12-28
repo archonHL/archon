@@ -31,7 +31,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from archon_judge import standard, windows
+from archon_judge import book, standard, windows
 
 KINDS = ('genesis', 'register', 'spend', 'verdict', 'window-open', 'window-close', 'window-unscored', 'demotion', 'flagship', 'submission', 'submission-open', 'submission-close', 'submission-unscored')
 HYPERLIQUID = 'hyperliquid'
@@ -113,7 +113,38 @@ def _receipt_line(item: dict, kind: str) -> dict:
     return row
 
 
-def verify_receipt(timeline: dict, *, history: bytes | None = None) -> dict:
+def _replay_receipt(opened, closed, report, posts):
+    """Check the published inputs and the two cost curves, without trusting the report for the clock or fees."""
+    if closed['store'] != 'public-book' or not isinstance(posts, bytes) or not isinstance(report, bytes):
+        raise RecordError('supply both the report and the post log for a completed public book')
+    if sha256(posts) != closed['posts_sha256'] or sha256(report) != closed['report_sha256']:
+        raise RecordError('the report or post log differs from its published fingerprint')
+    log = json.loads(posts.decode('utf-8'), object_pairs_hook=unique_fields)
+    result = json.loads(report.decode('utf-8'), object_pairs_hook=unique_fields)
+    if (not isinstance(log, dict) or set(log) != {'opening', 'commitment', 'markets', 'posts'}
+            or type(log['opening']) is not int or log['opening'] != opened['seq']
+            or log['commitment'] != opened['commitment'] or not isinstance(result, dict)
+            or set(result) != {'posts_sha256', 'bars', 'curves'} or result['posts_sha256'] != closed['posts_sha256']):
+        raise RecordError('the post log and report must identify the same trial')
+    names, bars = log['markets'], result['bars']
+    if (not isinstance(names, list) or names != closed['body'].get('markets', names)
+            or any(not re.fullmatch(r'(?:[a-z0-9]{1,10}:)?[a-zA-Z0-9_.-]{1,20}', name) for name in names)):
+        raise RecordError('expected the ordered market names for this book')
+    width = windows.width_ms(closed['body']['interval'])
+    issued, start, end = (int(_ms(opened[k])) for k in ('written_utc', 'start_utc', 'end_utc'))
+    if (not isinstance(bars, list) or len(bars) != (end - start) // width + 1
+            or any(bar['ms'] != start + i * width for i, bar in enumerate(bars))
+            or any(not issued <= post['ms'] < end for post in log['posts'])):
+        raise RecordError('the closes or posts do not fit the recorded trial')
+    fees = [windows.HIP3_EXTRA_FEE_BPS if ':' in name else 0 for name in names]
+    replay = book.replay(dict(markets=names, extra_fee_bps=fees, bars=bars, posts=log['posts']), require_valued=True)
+    if fingerprint(result['curves']) != fingerprint(replay['curves']):
+        raise RecordError('the reported equity differs from the book replay')
+    return dict(verified_closes=len(bars), verified_posts=len(log['posts']))
+
+
+def verify_receipt(timeline: dict, *, history: bytes | None = None,
+                   report: bytes | None = None, posts: bytes | None = None) -> dict:
     """Check the three published lines of one completed outside trial, including any direct links."""
     try:
         if (not isinstance(timeline, dict)
@@ -144,12 +175,15 @@ def verify_receipt(timeline: dict, *, history: bytes | None = None) -> dict:
         submission_counts(rows)
         if _submission_time(closed['written_utc']) > datetime.now(timezone.utc):
             raise RecordError('the recorded close is still in the future')
+        if report is None and posts is None:
+            evidence, pending = {}, ['wallet_signature', 'report', 'posts']
+        else:
+            evidence = _replay_receipt(opened, closed, report, posts)
+            pending = ['wallet_signature', 'post_signatures', 'arrival_times', 'market_data']
     except RecordError:
         raise
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
         raise RecordError('invalid outside trial timeline') from None
-    pending = ['wallet_signature', 'report', 'posts']
-    evidence = {}
     if history is None:
         pending[:0] = ['full_chain', 'chain_head']
     else:
@@ -163,7 +197,7 @@ def verify_receipt(timeline: dict, *, history: bytes | None = None) -> dict:
             if (chain[n]['prev_sha256'] if n < len(chain) else tip) != item['sha256']:
                 raise RecordError(f'line {n} differs from the supplied record')
         attempts = submission_counts(chain[:through])[receipt['store']]
-        evidence = dict(through_line=through, track_attempts=sum(attempts.values()),
+        evidence.update(through_line=through, track_attempts=sum(attempts.values()),
                         alias_attempts=attempts[receipt['submitter']])
     return {'opening': opened['seq'], 'store': receipt['store'], 'submitter': receipt['submitter'],
             'commitment': receipt['commitment'], 'start_utc': opened['start_utc'], 'end_utc': opened['end_utc'],

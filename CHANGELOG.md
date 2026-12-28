@@ -1,5 +1,11 @@
 # What's new
 
+## 3.37.0 · Replay a completed outside book
+
+Supply the original [post log and report](docs/record.md#replay-a-completed-book)
+to `receipt`. It checks both files against the closing line and recalculates the
+two cost curves across the whole trial. It lists the evidence still missing.
+
 ## 3.36.0 · Replay portfolios through gaps in trading
 
 For a completed rule 5 trial, [replay the portfolio](docs/panels.md) from its original
