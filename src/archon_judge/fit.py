@@ -146,7 +146,9 @@ def walk(proc: Procedure, panel: Panel, fee_bps: float) -> dict:
     exposures = {'replay_version': proc.replay or 2}
     fee = fee_bps / 10_000
     s = _select(proc, panel, fee, exposures)
-    return _walk_figures(proc, panel, fee_bps, exposures, s)
+    a, _, owned = s['hold_spans'][s['first']]
+    hold = passive_hold(panel, a, s['wins'][-1][1], owned, fee, proc.costs)
+    return _walk_figures(proc, panel, fee_bps, exposures, s, hold)
 
 
 def both(proc: Procedure, panel: Panel, *, version: int) -> dict:
@@ -360,7 +362,7 @@ def _priced_book(proc, params, panel, a, b, members, fee, memo):
     return curve
 
 
-def _walk_figures(proc: Procedure, panel: Panel, fee_bps: float, exposures: dict, s: dict) -> dict:
+def _walk_figures(proc: Procedure, panel: Panel, fee_bps: float, exposures: dict, s: dict, hold: np.ndarray) -> dict:
     """Compare the selected windows and the same holdings at the same cost."""
     fee = fee_bps / 10_000
     wins, first, holds, hold_figures, oos = s['wins'], s['first'], s['holds'], s['hold_figures'], s['oos']
@@ -376,8 +378,7 @@ def _walk_figures(proc: Procedure, panel: Panel, fee_bps: float, exposures: dict
                      **({'unresolved_marks': missing} if missing else {})})
     a, b = wins[first][0], wins[-1][1]
     curve = chain(oos)
-    owned = bought(proc, panel, a, wins[first][2])
-    hold = passive_hold(panel, a, b, owned, fee, proc.costs)
+    owned = s['hold_spans'][first][2]
     missing = [panel.names[j] for j in panel.unpriced(a, b, owned)]
     pending = []
     rebalanced = hold_chain(panel, s['hold_spans'][first:], fee, proc.costs, holds[first:], unresolved=pending)

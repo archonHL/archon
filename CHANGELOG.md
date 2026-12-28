@@ -1,5 +1,10 @@
 # What's new
 
+## 3.37.3 · Reuse the opening markets in historical comparisons
+
+The continuous hold now starts with the markets already selected for the first
+test window. Prices, fees and trading dates stay the same throughout the replay.
+
 ## 3.37.2 · Reuse memory for long price histories
 
 Replay now accumulates funding and market totals in blocks on wide histories.
