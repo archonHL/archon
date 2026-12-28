@@ -29,8 +29,8 @@ pip install -e '.[test]'
 pytest
 ```
 
-They run offline in under a minute. The package uses Python's standard library alone, and we'd like to keep it that
-way.
+They run offline in under a minute. Keep the commands usable with Python's standard library alone.
+The optional [numerical replay](docs/calibrate.md) uses NumPy for the same array calculations as the desk.
 
 ## How a change gets in
 

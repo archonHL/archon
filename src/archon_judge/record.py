@@ -454,3 +454,21 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
     return {'verdicts': verdicts, 'windows_open': len(opened), 'windows_closed': closed,
             **({'windows_unscored': unscored} if unscored else {}),
             'neff': {s: _neff(s, prior, tried) for s in sorted({*prior, *tried})}}
+
+EARLY_MIN_DAYS = 548
+EARLY_MIN_BETS = 8.0
+EARLY_MIN_ANNUAL_PCT = 10.0
+EARLY_MAX_P = 0.05
+
+
+def annual_return_pct(total_pct: float, days: int) -> float:
+    """A total return over ``days`` as a compound annual rate."""
+    if days <= 0 or total_pct <= -100:
+        return -100.0
+    return ((1 + total_pct / 100) ** (standard.YEAR_DAYS / days) - 1) * 100
+
+
+def early_floor(days: int, total_pct: float, bets: float, psr_p: float) -> bool:
+    """Whether a book clears the Early floor: tested span, independent bets, annualised return and luck-test p-value."""
+    return (days >= EARLY_MIN_DAYS and bets >= EARLY_MIN_BETS and psr_p < EARLY_MAX_P
+            and annual_return_pct(total_pct, days) >= EARLY_MIN_ANNUAL_PCT)

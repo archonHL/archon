@@ -1,5 +1,11 @@
 # What's new
 
+## 3.7.0 · Run the numerical screen
+
+[Check the two cost levels](docs/calibrate.md) against cash and the daily mix. The optional Python
+modules include the desk's scoring functions, the Early thresholds and a way to resample returns
+and funding together. Existing commands still work without NumPy.
+
 ## 3.6.0 · Check the strategy behind a closed trial
 
 When a [trial](docs/panels.md) includes its strategy definition, `archon-judge panel` verifies the opening

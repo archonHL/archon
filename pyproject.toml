@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "archon-judge"
-version = "3.6.0"
+version = "3.7.0"
 description = "Find out whether a trading strategy is more than luck. The rules Archon tests strategies by, in code."
 readme = "README.md"
 license = "Apache-2.0"
@@ -36,6 +36,7 @@ Documentation = "https://archon.quest/docs/"
 Repository = "https://github.com/archonHL/archon"
 
 [project.optional-dependencies]
+replay = ["numpy"]
 test = ["pytest>=8"]
 
 [tool.setuptools.packages.find]

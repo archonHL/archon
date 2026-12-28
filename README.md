@@ -140,7 +140,7 @@ it, so changing an old result changes every fingerprint after it.
 | Folder | What it holds |
 | --- | --- |
 | [docs](docs/README.md) | The rules, the record and a guide to judging your own strategy |
-| [src/archon_judge](src/archon_judge) | The rules in code, with nothing to install but Python |
+| [src/archon_judge](src/archon_judge) | The rules in Python and the optional [numerical replay](docs/calibrate.md) |
 | [examples](examples) | Two made-up strategies to try it on |
 | [tests](tests) | What each rule has to catch, planted cheats included. Run them with `uvx pytest` |
 

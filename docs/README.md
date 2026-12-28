@@ -12,7 +12,8 @@ in plain words and saves the exact details for further down.
 5. [From an idea to an order](architecture.md): what happens between a strategy being written and your account trading.
 
 If you have weights, [use the prices of a closed trial](panels.md) or [supply your own](book.md) to replay a
-portfolio at both cost levels.
+portfolio at both cost levels. For daily returns and funding, you can also [run the numerical screen
+and simulate new paths](calibrate.md).
 
 The trading bot has its own docs at [archon.quest/docs](https://archon.quest/docs/).
 
