@@ -1,5 +1,11 @@
 # What's new
 
+## 3.17.0 · Score the history of a rule 5 trial
+
+[Compare the historical returns](docs/panels.md#score-the-history) with Bitcoin, the S&P 500
+and cash. Supply the index closes and the number of strategies tried. A rule 5 screen needs
+observed Bitcoin prices by the opening close.
+
 ## 3.16.0 · Test rule 5 settings on earlier prices
 
 [Fit the registered settings](docs/panels.md#test-the-settings-on-earlier-prices) at both costs

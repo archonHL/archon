@@ -167,8 +167,8 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
               'bars': last - first, 'record_lines': 2 if 'line' in closed else 0,
               'procedure_verified': 'procedure' in timeline, **evidence}
     history = history or screen is not None
-    if evidence and (targets is not None or screen is not None):
-        raise ValueError('replay 5 supports only the registered procedure and historical fit')
+    if evidence and targets is not None:
+        raise ValueError('replay 5 cannot score a caller-supplied book')
     if procedure or history:
         if len(timeline['records']) != 2 or not result['record_lines'] or not result['procedure_verified']:
             raise ValueError('replay needs both original lines and the published strategy')

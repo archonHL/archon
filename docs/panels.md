@@ -36,7 +36,7 @@ settlements. These counts include any history outside the trial.
 The command checks the market data against the two fingerprints. It also checks the replay rule
 when the original lines are present. With both lines and the registered settings, `--procedure`
 can check the rule 5 strategies described below. Use `--history` to test the same settings on earlier
-prices. The `--screen` and `--book` options require rule 1 or 2.
+prices and `--screen` to score that history. Only rules 1 and 2 support `--book`.
 
 ## Check the two record lines
 
@@ -165,9 +165,12 @@ archon-judge panel timeline prices.zip --screen comparison
 The result includes the same price history as `--history`. In `history.screen`, `r1` reports whether
 the portfolio clears the return and drawdown tests at both costs. `s2` includes the trial count,
 cut and p-value after accounting for the benchmarks. The daily series are log returns keyed by
-UTC midnight in milliseconds. When a required S&P 500 close is missing or the archive has no
-Bitcoin market, `benchmarks` is null and the screen cannot pass. A gap in an existing Bitcoin
-series stops the calculation.
+UTC midnight in milliseconds. A missing S&P 500 close leaves `benchmarks` null and the screen
+cannot pass. Under rules 1 and 2, an absent Bitcoin market gives the same result.
+
+Rule 5 needs an observed Bitcoin price at UTC midnight by the opening close. A later listing
+cannot supply that evidence. If the archive lacks it, you can still use `--history` alone.
+Under every rule, a gap in the required Bitcoin prices stops the calculation.
 
 Your inputs stay on your computer. This result cannot authenticate the original trial count,
 the original index data or any place in the rankings.

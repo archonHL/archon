@@ -234,11 +234,12 @@ def _sessions(screen: dict) -> dict[int, float]:
 
 def history(proc: Procedure, panel: Panel, version: int, first: int, *, screen: dict | None = None) -> dict:
     """A fresh calculation on the archive, ending at the opening close of the trial."""
-    if version == market.stores.NEW_REPLAY and screen is not None:
-        raise ValueError('replay 5 history does not support a screen')
     prices = through_opening(panel, first)
     if screen is not None:
         closes = _sessions(screen)
+        btc = score.btc_closes(prices)
+        if version == market.stores.NEW_REPLAY and not btc:
+            raise score.BenchmarkUnavailable('a replay 5 screen needs an observed BTC close at UTC midnight by the opening')
     levels = both(proc, prices, version=version)
     result = {'through_utc': utc(prices.grid[-1]), 'markets': len(prices.names)}
     if screen is None:
@@ -246,7 +247,7 @@ def history(proc: Procedure, panel: Panel, version: int, first: int, *, screen: 
     else:
         numbers = score.screen(
             levels[str(FEE_BPS)], levels[str(STRESS_FEE_BPS)], screen['neff'],
-            btc=score.btc_closes(prices), spx=closes, has_btc=BTC in prices.names,
+            btc=btc, spx=closes, has_btc=BTC in prices.names,
         )
         result['levels'] = numbers.pop('levels')
         result['screen'] = numbers
