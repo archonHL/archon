@@ -90,7 +90,12 @@ interval in every part. It stops if the registration, record lines or required m
 Rule 5 also carries the strategy from its earlier boundary. The reader supports long, equal-weight
 strategies on first-party Hyperliquid perpetuals with no extra fee. The strategy can hold, trade a
 breakout, follow a simple moving average or momentum, or trade mean reversion. It can name specific
-markets and wait one bar before trading. Filters and other options are unsupported.
+markets and wait one bar before trading.
+
+Rule 5 supports one filter, `btc_sma`. It allows a long decision only when Bitcoin closes above
+its simple moving average over the registered number of days. The reader needs the BTC column
+even when the strategy trades other markets. The average includes carried Bitcoin prices during
+a gap. Each market the strategy trades still needs an executable price.
 
 With `lag` set to 1, the strategy acts on a decision at the next close. Both closes must allow trading.
 A missed decision does not carry over to the first close after a gap. At each January or July boundary

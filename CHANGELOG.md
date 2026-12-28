@@ -1,5 +1,11 @@
 # What's new
 
+## 3.25.0 · Check a Bitcoin moving average
+
+The [reader](docs/panels.md) can now check a rule 5 strategy that takes long positions only
+when Bitcoin closes above its moving average. The strategy can trade other markets without
+holding Bitcoin.
+
 ## 3.24.0 · Replay changes in holdings together
 
 The reader can now check several closes at once when it calculates how much an equal-weight
