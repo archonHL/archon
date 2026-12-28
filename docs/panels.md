@@ -23,8 +23,19 @@ directly. It never connects to the desk or to an account.
 The archive is available for closed trials that used market data alone under the first two replay rules.
 An open trial, a trial that ended without a score or a missing archive gives HTTP 404.
 
-A match tells you the files agree with the timeline you saved. [Checking the chain](record.md) takes a copy
-of the record. Reproducing the strategy's return also takes the strategy and its original settings.
+## Check the two record lines
+
+For a trial scored from market data alone, the single-trial timeline can also include the original opening
+and closing lines. Each `line` is the exact JSON text before the newline. Its UTF-8 bytes must have the
+SHA-256 shown in that entry. The command checks both fingerprints and checks that the displayed dates
+and score agree with the lines. It refuses an incomplete pair.
+
+`record_lines` is 2 when both checks pass. It is 0 for an older timeline or a trial whose lines are
+withheld, including comparisons with hosted accounts. The market checks still run in either case.
+
+A match tells you the files agree with the timeline you saved. The two lines can be far apart.
+[Checking the chain](record.md) takes a copy of the record. Reproducing the strategy's return also
+takes its definition.
 
 ## Use your own weights
 

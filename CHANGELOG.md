@@ -1,5 +1,10 @@
 # What's new
 
+## 3.5.0 · Check the opening and closing lines
+
+`archon-judge panel` now checks the [two record lines](docs/panels.md) when the timeline includes them.
+It reports how many lines it verified, including zero for an older timeline.
+
 ## 3.4.0 · Check the prices of a closed trial
 
 `archon-judge panel` checks prices, funding and charges against the closing record.

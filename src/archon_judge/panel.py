@@ -19,6 +19,15 @@ def _trial(timeline):
     if len(openings) != 1 or len(closes) != 1 or any(r['kind'] == 'window-unscored' for r in rows):
         raise ValueError('supply the timeline of one closed, scored trial')
     opened, closed = openings[0], closes[0]
+    if 'line' in opened or 'line' in closed:
+        for row in (opened, closed):
+            line = row.get('line')
+            if not isinstance(line, str) or record.sha256(line.encode()) != row['sha256']:
+                raise ValueError('a record line differs from its fingerprint')
+            saved = json.loads(line, object_pairs_hook=record.unique_fields)
+            shown = {k: v for k, v in row.items() if k not in ('name', 'subject', 'sha256', 'line')}
+            if not isinstance(saved, dict) or json.dumps({**saved, **shown}, sort_keys=True, separators=(',', ':')) != line:
+                raise ValueError('a record line differs from the timeline')
     paper = closed['paper']
     start, end = record._ms(opened['start_utc']), record._ms(opened['end_utc'])
     written = record._ms(closed['written_utc'])
@@ -92,7 +101,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None) -> dict:
         raise ValueError('expected a closed trial and its complete market archive') from exc
     result = {'window': closed['window'], 'venue': venue, 'interval': interval, 'markets': names,
               'first_close_utc': paper['first_close_utc'], 'last_close_utc': paper['last_close_utc'],
-              'bars': last - first}
+              'bars': last - first, 'record_lines': 2 if 'line' in closed else 0}
     if targets is None:
         return result
     if not fixed:
