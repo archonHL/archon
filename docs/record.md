@@ -116,6 +116,8 @@ It stops at the first thing that doesn't fit and names the line.
 - The bar is the right one for the count, and S2 passes only if the p-value is below it.
 - R1 follows from the returns and worst falls in the verdict.
 - The summary on the line and the verdict inside it agree.
+- When a line gives fingerprints for the index and all four series, the full verdict must match both.
+  This checks the dates and every return, even if a change leaves the rounded score unchanged.
 - With the full verdicts, each file has the fingerprint the record gives it, and its daily returns lead
   to the same mix and the same p-value.
 

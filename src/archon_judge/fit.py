@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from math import isfinite
 from sys import float_info
 
 import numpy as np
@@ -257,7 +258,28 @@ def _history(proc, prices, version, screen):
     return result
 
 
-def selected(proc: Procedure, panel: Panel, version: int, opened: dict, screen: dict | None) -> dict:
+def _recorded(result, proof, levels, calculated, index):
+    """Join dated index returns to the independently replayed book. No index levels are inferred."""
+    days = sorted(calculated['daily_book'])
+    if (not days or calculated['daily_btc'].keys() != calculated['daily_book'].keys()
+            or not isinstance(index, dict) or index.keys() != {str(d) for d in days}
+            or not all(type(v) is float and isfinite(v) for v in index.values())):
+        raise ValueError('expected complete daily Bitcoin and index returns for the recorded book')
+    numbers = {**calculated, 'daily_spx': {d: index[str(d)] for d in days}}
+    hashes = record.daily_digests(numbers)
+    result['index_match'] = hashes['index_sha256'] == proof['index_sha256']
+    result['daily_match'] = result['index_match'] and hashes['daily_sha256'] == proof['daily_sha256']
+    if result['daily_match']:
+        def series(key):
+            return np.array([numbers[key][d] for d in days])
+
+        numbers.update(score.rule(levels, series('daily_excess'), series('daily_book'),
+                                  series('daily_btc'), series('daily_spx'), proof['tested_neff']))
+        result['recorded_match'] = record.screen_digest(numbers) == proof['screen_sha256']
+
+
+def selected(proc: Procedure, panel: Panel, version: int, opened: dict, screen: dict | None,
+             *, daily_spx: dict | None = None) -> dict:
     """Compare the earlier fit only when the archive still contains the exact inputs it used."""
     proof = opened['selection']
     result = {k: proof[k] for k in ('seq', 'sha256', 'through_utc', 'tested_neff', 'record_neff')}
@@ -272,13 +294,21 @@ def selected(proc: Procedure, panel: Panel, version: int, opened: dict, screen: 
             or earlier.inputs_digest(proc.panel_inputs) != proof['inputs_sha256']):
         return result
     result['inputs_match'] = True
-    fitted = _history(proc, earlier, version, screen)
+    # Calculate the daily book and BTC once, even if the reader supplied a separate comparison.
+    if daily_spx is not None and 'daily_sha256' not in proof:
+        raise ValueError('the opening has no fingerprint for daily index returns')
+    inputs = screen
+    if inputs is None and daily_spx is not None:
+        inputs = {'neff': proof['tested_neff'], 'spx': {}}
+    fitted = _history(proc, earlier, version, inputs)
     levels = fitted['levels']
     result['levels_match'] = record.fingerprint(levels) == proof['levels_sha256']
     choice = levels[str(FEE_BPS)]['windows'][-1]['cell']
     result['cell_match'] = record.fingerprint(choice) == record.fingerprint(opened['cell'])
     if screen is not None:
         result['screen_match'] = record.screen_digest(fitted['screen']) == proof['screen_sha256']
+    if daily_spx is not None:
+        _recorded(result, proof, levels, fitted['screen'], daily_spx)
     return result
 
 

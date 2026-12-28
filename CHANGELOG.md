@@ -1,5 +1,11 @@
 # What's new
 
+## 3.19.0 · Check every day behind a trial’s earlier test
+
+On trials that include the [daily index returns](docs/panels.md#check-the-earlier-choice),
+`--history` now checks the dates and values for all four series before it checks the original
+score. You can run this comparison without your own S&P 500 closing prices.
+
 ## 3.18.0 · Trace a trial’s settings to the test that chose them
 
 When an opening names the earlier test, [check its settings](docs/panels.md#check-the-earlier-choice)

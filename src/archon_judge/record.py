@@ -288,6 +288,12 @@ def _verdict(r: Mapping, n: int, bodies: Path | None) -> Mapping:
         raise RecordError(f'{at}: its whole verdict must be an object')
     if sha256(whole) != r['verdict_sha256'] or {k: v for k, v in doc.items() if k not in SERIES} != r['verdict']:
         raise RecordError(f'{at}: its whole verdict is not the one it recorded')
+    if 'daily_sha256' in r or 'index_sha256' in r:
+        try:
+            if any(r[k] != v for k, v in daily_digests(doc).items()):
+                raise ValueError
+        except (KeyError, ValueError, TypeError, AttributeError) as exc:
+            raise RecordError(f'{at}: the dated returns differ from their fingerprint') from exc
     if 'procedure' in doc:
         _check_definition(doc['procedure'], r['procedure_hash'], at)
     if not math.isclose(s2_p(doc), s2['psr_p'], rel_tol=1e-9, abs_tol=1e-12):
@@ -493,6 +499,12 @@ def screen_digest(numbers: dict) -> str:
     return fingerprint({k: numbers[k] for k in ('standard_version', 'r1', 's2', 'benchmarks', 'listable', 'disclosure')})
 
 
+def daily_digests(numbers: dict) -> dict:
+    """Bind the published index separately from the book and controls a reader computes locally."""
+    series = {name: {str(day): v for day, v in numbers[name].items()} for name in SERIES}
+    return {'daily_sha256': fingerprint(series), 'index_sha256': fingerprint(series['daily_spx'])}
+
+
 def _trial_time(stamp: str) -> datetime:
     return datetime.fromisoformat(stamp.removesuffix('Z') + '+00:00' if stamp.endswith('Z') else stamp)
 
@@ -517,6 +529,8 @@ def selection(source: dict, opened: dict) -> dict | None:
                  'panel_sha256': store['panel_sha256'], 'inputs_sha256': store['inputs_sha256'],
                  'tested_neff': doc['s2']['neff'], 'record_neff': source['s2']['neff'],
                  'levels_sha256': fingerprint(levels), 'screen_sha256': screen_digest(doc)}
+        if 'daily_sha256' in source or 'index_sha256' in source:
+            proof.update(daily_sha256=source['daily_sha256'], index_sha256=source['index_sha256'])
         return proof if valid_selection(proof, opened) else None
     except (KeyError, IndexError, AttributeError, TypeError, ValueError, OverflowError, RecursionError):
         return None
@@ -526,7 +540,11 @@ def valid_selection(proof: dict, opened: dict) -> bool:
     """A closed pair can present a reference. Only the record can establish its source."""
     hashes = ('sha256', 'panel_sha256', 'inputs_sha256', 'levels_sha256', 'screen_sha256')
     counts = ('seq', 'tested_neff', 'record_neff')
-    if not isinstance(proof, dict) or proof.keys() != {*hashes, *counts, 'through_utc'}:
+    if not isinstance(proof, dict):
+        return False
+    if 'daily_sha256' in proof:
+        hashes += ('daily_sha256', 'index_sha256')
+    if proof.keys() != {*hashes, *counts, 'through_utc'}:
         return False
     return (all(type(proof[k]) is int and proof[k] > 0 for k in counts) and proof['seq'] < opened['seq']
             and (proof['seq'] + 1 != opened['seq'] or 'prev_sha256' not in opened or proof['sha256'] == opened['prev_sha256'])

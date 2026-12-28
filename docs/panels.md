@@ -161,6 +161,24 @@ record was written (`record_neff`). With `--screen`, use `tested_neff` to compar
 the original test. The extra `screen_match` checks the reported summary, including the benchmarks,
 R1 and S2. A match alone cannot verify the daily index prices you supplied.
 
+A closed trial can also include `daily_spx`, the S&P 500 log returns used in that earlier test.
+With those returns, `--history` checks the earlier score without asking you for index prices.
+It reconstructs the strategy, its excess over holding and Bitcoin from the archive.
+
+- `index_match` checks the supplied index returns on their own. It can pass even when
+  calculations on your computer differ from the original.
+- `daily_match` checks the dates and values of all four series against the opening. The dates
+  must match the book’s days exactly. A gap in the book stays a gap.
+- When those series match, `recorded_match` checks the numerical summary using the original
+  number of tries. Read this together with `levels_match` and `cell_match`.
+- If you also supply `--screen`, `screen_match` still describes your comparison. You can change
+  the count in your file without changing the check of the earlier result.
+
+A trial without the daily evidence omits these checks. A match establishes what the test used.
+It cannot tell you whether the provider’s prices were correct. Different computers can disagree
+in the last decimal places of logarithms or regressions. An exact check still reports a difference.
+The result alone cannot tell you why the numbers differ.
+
 ## Score the history
 
 Save your S&P 500 closing levels and the number of strategies tried in a file called
