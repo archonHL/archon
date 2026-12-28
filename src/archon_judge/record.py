@@ -113,7 +113,7 @@ def _receipt_line(item: dict, kind: str) -> dict:
     return row
 
 
-def verify_receipt(timeline: dict) -> dict:
+def verify_receipt(timeline: dict, *, history: bytes | None = None) -> dict:
     """Check the three published lines of one completed outside trial, including any direct links."""
     try:
         if (not isinstance(timeline, dict)
@@ -148,15 +148,37 @@ def verify_receipt(timeline: dict) -> dict:
         raise
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError, RecursionError):
         raise RecordError('invalid outside trial timeline') from None
+    pending = ['wallet_signature', 'report', 'posts']
+    evidence = {}
+    if history is None:
+        pending[:0] = ['full_chain', 'chain_head']
+    else:
+        chain, tip = read_chain(history)
+        # A saved timeline can predate the reader's copy. Check only the count through its published head.
+        through = len(chain) if head == tip else next((r['seq'] - 1 for r in chain if r.get('prev_sha256') == head), 0)
+        if through < closed['seq']:
+            raise RecordError('the supplied record does not reach this trial and its published head')
+        for item in items:
+            n = item['seq']
+            if (chain[n]['prev_sha256'] if n < len(chain) else tip) != item['sha256']:
+                raise RecordError(f'line {n} differs from the supplied record')
+        attempts = submission_counts(chain[:through])[receipt['store']]
+        evidence = dict(through_line=through, track_attempts=sum(attempts.values()),
+                        alias_attempts=attempts[receipt['submitter']])
     return {'opening': opened['seq'], 'store': receipt['store'], 'submitter': receipt['submitter'],
             'commitment': receipt['commitment'], 'start_utc': opened['start_utc'], 'end_utc': opened['end_utc'],
             'record_lines': len(rows), 'adjacent_links': links, 'reveal_verified': True,
             **{k: closed[k] for k in ('report_sha256', 'posts_sha256') if k in closed},
-            'unverified': ['full_chain', 'chain_head', 'wallet_signature', 'report', 'posts']}
+            **evidence, 'unverified': pending}
 
 
 def rows(data: bytes) -> list[dict]:
     """Every line of a record, in order, or RecordError naming the first line that breaks the chain."""
+    return read_chain(data)[0]
+
+
+def read_chain(data: bytes) -> tuple[list[dict], str | None]:
+    """Verify every link and keep the head computed from the original bytes."""
     *lines, rest = data.split(b'\n')
     out, previous = [], None
     for seq, text in enumerate(lines, start=1):
@@ -164,26 +186,23 @@ def rows(data: bytes) -> list[dict]:
             row = json.loads(text, object_pairs_hook=unique_fields)
         except ValueError:
             raise RecordError(f'line {seq} is not a record') from None
-        if (not isinstance(row, dict) or row.get('seq') != seq or row.get('prev_sha256') != previous
-                or row.get('kind') not in KINDS or (row['kind'] == 'genesis') != (seq == 1)):
-            raise RecordError(f'line {seq} is out of sequence or its chain is broken')
+        check_link(row, seq, previous)
         previous = sha256(text)
         out.append(row)
     if rest:
         raise RecordError(f'line {len(out) + 1} is not a whole record')
     submission_counts(out)
-    return out
+    return out, previous
 
 
 def append(path: Path, kind: str, body: Mapping, *, written_utc: str) -> dict:
     """Write one line after the chain verifies, as canonical JSON."""
     path = Path(path)
     data = path.read_bytes() if path.exists() else b''
-    found = rows(data)
+    found, previous = read_chain(data)
     clash = set(body) & {'seq', 'kind', 'prev_sha256', 'written_utc'}
     if clash:
         raise RecordError(f'a record body cannot set {", ".join(sorted(clash))}')
-    previous = sha256(data.rstrip(b'\n').rsplit(b'\n', 1)[-1]) if found else None
     line = json.dumps({'seq': len(found) + 1, 'kind': kind, 'prev_sha256': previous, 'written_utc': written_utc,
                        **body}, sort_keys=True, separators=(',', ':')).encode()
     rows(data + line + b'\n')
@@ -639,6 +658,14 @@ OUTSIDE = ('public', 'public-book')
 
 
 SUBMISSION_TRIALS = tuple(k for k in KINDS if k.startswith('submission-'))
+
+
+def check_link(row: dict, seq: int, previous: str | None) -> None:
+    """Require the next integer line number and the fingerprint of the preceding bytes."""
+    if (not isinstance(row, dict) or type(row.get('seq')) is not int or row['seq'] != seq
+            or row.get('prev_sha256') != previous or row.get('kind') not in KINDS
+            or (row['kind'] == 'genesis') != (seq == 1)):
+        raise RecordError(f'line {seq} is out of sequence or its chain is broken')
 
 
 def _submission_time(stamp) -> datetime:

@@ -196,12 +196,11 @@ def show_cut(tries: int) -> int:
 
 
 def _checked(path: Path, bodies: Path | None) -> tuple[list[dict], dict]:
-    data = path.read_bytes()
-    found = record.rows(data)
+    found, head = record.read_chain(path.read_bytes())
     if not found:
         raise record.RecordError(f'{path} holds no genesis')
     seen = record.check(found, bodies)
-    seen['head'] = record.sha256(data.rstrip(b'\n').rsplit(b'\n', 1)[-1])
+    seen['head'] = head
     return found, seen
 
 
@@ -394,6 +393,7 @@ def parser() -> argparse.ArgumentParser:
 
     receipt = sub.add_parser('receipt', help='check a completed outside trial against its sealed receipt')
     receipt.add_argument('timeline', type=Path, metavar='TIMELINE', help='the JSON timeline for one outside trial')
+    receipt.add_argument('--record', type=Path, metavar='RECORD', help='check the lines and head in a saved record')
 
     rv = sub.add_parser('verify-reveal', help='check a revealed salt and body against a commitment')
     rv.add_argument('commitment', metavar='DIGEST', help='the SHA256 digest, as 64 hexadecimal characters')
@@ -423,7 +423,8 @@ def run(args: argparse.Namespace) -> int:
                 raise ValueError(f'{path} needs a JSON object')
             return value
         if args.command == 'receipt':
-            print(json.dumps(record.verify_receipt(read(args.timeline)), allow_nan=False))
+            history = args.record.read_bytes() if args.record else None
+            print(json.dumps(record.verify_receipt(read(args.timeline), history=history), allow_nan=False))
             return 0
         result = panel.verify(read(args.timeline), args.archive, read(args.book) if args.book else None,
                               procedure=args.procedure, selection=args.selection, history=args.history,

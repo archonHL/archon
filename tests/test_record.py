@@ -155,6 +155,20 @@ def test_receipt_checks_the_lines_it_can_see_and_the_reveal(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result['adjacent_links'] == 1 and result['reveal_verified'] and result['opening'] == 4
     assert result['posts_sha256'] == closed['posts_sha256'] and 'full_chain' in result['unverified']
+    record.append(path, 'submission', dict(store='public-book', commitment='d' * 64, submitter='a' * 32),
+                  written_utc=utc(end))
+    assert main(['receipt', str(timeline), '--record', str(path)]) == 0
+    checked = json.loads(capsys.readouterr().out)
+    assert checked['through_line'] == 5 and checked['track_attempts'] == checked['alias_attempts'] == 1
+    assert checked['unverified'] == ['wallet_signature', 'report', 'posts']
+    data = path.read_bytes()
+    newer = dict(page, chain_head_sha256=record.sha256(lines_of(path)[-1]))
+    assert record.verify_receipt(newer, history=data)['alias_attempts'] == 2
+    with pytest.raises(record.RecordError, match='published head'):
+        record.verify_receipt(newer, history=data[:data.rfind(b'\n', 0, -1) + 1])
+    other = item(receipt['line'].replace('a' * 32, 'f' * 32))
+    with pytest.raises(record.RecordError, match='line 2 differs'):
+        record.verify_receipt(dict(page, records=[closed, opened, other]), history=data)
     for change in ({'records': [closed, opened]}, {'page': True}, {'procedure': {}},
                    {'chain_head_sha256': opened['sha256']}, {'records': [closed, opened, dict(receipt, bound=1)]},
                    {'records': [closed, opened, dict(receipt, seq=2.0)]},
@@ -570,6 +584,9 @@ def test_any_change_but_to_the_newest_line_breaks_the_chain(path, change):
 
 
 def test_the_genesis_is_first_and_only_first(tmp_path):
+    for seq in ('true', '1.0'):
+        with pytest.raises(record.RecordError):
+            record.rows(('{"kind":"genesis","seq":' + seq + '}\n').encode())
     with pytest.raises(record.RecordError):
         write(tmp_path, [('register', {'procedure_hash': PROC}, OPENED)])
     with pytest.raises(record.RecordError):

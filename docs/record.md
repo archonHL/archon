@@ -223,9 +223,21 @@ without a score has no reveal to check.
 
 The JSON result gives the opening number, track, alias, dates, commitment and fingerprints
 of the report and any post log. `adjacent_links` counts consecutive pairs checked directly.
-Other lines can fall between these three. To check the entire chain and its head, run
-`verify` on a complete record. The timeline alone cannot establish who signed, how many
-attempts there were or what the report and posts contain.
+Other lines can fall between these three. If you have a separate copy of the record, run
+
+```sh
+archon-judge receipt timeline --record record.jsonl
+```
+
+The reader checks every link, the three original lines and the head in the timeline.
+Each line number must be an integer. A newer copy works if it still contains that head
+at or after the close. `through_line` gives its position. `track_attempts` counts
+the receipts on this track through that line. `alias_attempts` counts the ones with
+this alias on the same track. Later entries leave both numbers unchanged.
+
+Use an independently kept copy. Two files rewritten together could still agree. Run
+`verify` separately to check the decisions. Neither command verifies the wallet
+signature or the contents of the outside report and posts.
 
 ## Checking a revealed commitment
 

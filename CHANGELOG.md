@@ -1,5 +1,11 @@
 # What's new
 
+## 3.35.0 · Check a completed trial against a saved record
+
+Use [`receipt --record`](docs/record.md#check-one-completed-outside-trial) to check the
+three lines and the published head against your copy. The attempt counts stop at the
+head you saved, even when the record has grown.
+
 ## 3.34.0 · Replay fixed fees across Hyperliquid markets
 
 The [panel reader](docs/panels.md#which-markets-can-the-rule-use) can now check rule 5
