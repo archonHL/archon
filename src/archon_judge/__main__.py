@@ -375,6 +375,7 @@ def parser() -> argparse.ArgumentParser:
     prices.add_argument('archive', type=Path, metavar='ZIP', help='the trial’s market archive')
     prices.add_argument('--book', type=Path, metavar='FILE', help='replay your markets and posts over those dates')
     prices.add_argument('--procedure', action='store_true', help='recompute the published result from the original strategy')
+    prices.add_argument('--history', action='store_true', help='fit the settings on prices through the opening close')
 
     cu = sub.add_parser('cut', help='the bar a p-value has to get under after NEFF tries')
     cu.add_argument('neff', type=int, metavar='NEFF')
@@ -412,7 +413,7 @@ def run(args: argparse.Namespace) -> int:
                 raise ValueError(f'{path} needs a JSON object')
             return value
         result = panel.verify(read(args.timeline), args.archive, read(args.book) if args.book else None,
-                              procedure=args.procedure)
+                              procedure=args.procedure, history=args.history)
         print(json.dumps(result, allow_nan=False))
         return 0
     if args.command == 'cut':

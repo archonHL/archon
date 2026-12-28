@@ -1,5 +1,10 @@
 # What's new
 
+## 3.9.0 · Check which settings would have won on past prices
+
+[Run the historical test](docs/panels.md#test-the-settings-on-earlier-prices) through the opening close
+of a published trial. Compare the settings chosen every January and July at two trading costs.
+
 ## 3.8.0 · Recompute a closed trial
 
 [Replay the registered strategy](docs/panels.md) on its original prices and funding. The optional

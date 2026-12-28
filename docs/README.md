@@ -12,6 +12,7 @@ in plain words and saves the exact details for further down.
 5. [From an idea to an order](architecture.md): what happens between a strategy being written and your account trading.
 
 [Recompute a closed trial](panels.md#recompute-the-published-result) from the published strategy, prices and funding.
+You can also [test the settings on earlier prices](panels.md#test-the-settings-on-earlier-prices).
 
 If you have weights, [use the prices of a closed trial](panels.md) or [supply your own](book.md) to replay a
 portfolio at both cost levels. For daily returns and funding, you can also [run the numerical screen

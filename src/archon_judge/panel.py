@@ -80,7 +80,8 @@ def _inputs(data, count):
     return fields, fees, fixed
 
 
-def verify(timeline: dict, path: Path, targets: dict | None = None, *, procedure: bool = False) -> dict:
+def verify(timeline: dict, path: Path, targets: dict | None = None, *,
+           procedure: bool = False, history: bool = False) -> dict:
     """Authenticate the two streams once for both the reader's book and the original trial."""
     try:
         opened, closed, start, end, written = _trial(timeline)
@@ -114,7 +115,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *, procedure
               'first_close_utc': paper['first_close_utc'], 'last_close_utc': paper['last_close_utc'],
               'bars': last - first, 'record_lines': 2 if 'line' in closed else 0,
               'procedure_verified': 'procedure' in timeline}
-    if procedure:
+    if procedure or history:
         if len(timeline['records']) != 2 or not result['record_lines'] or not result['procedure_verified']:
             raise ValueError('replay needs both original lines and the published strategy')
         try:
@@ -123,7 +124,13 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *, procedure
             if exc.name == 'numpy':
                 raise ValueError('install the replay extra to run a strategy') from exc
             raise
-        result['replay'] = market.recompute(opened, paper, timeline['procedure'], header, data, at, count, fields)
+        proc, prices, version, hashes = market.registered(
+            opened, paper, timeline['procedure'], header, data, at, count, fields)
+        if procedure:
+            result['replay'] = market.recompute(opened, paper, proc, prices, version, hashes)
+        if history:
+            from . import fit
+            result['history'] = fit.history(proc, prices, version, first)
     if targets is None:
         return result
     if not fixed:

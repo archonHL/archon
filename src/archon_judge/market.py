@@ -1399,8 +1399,8 @@ def figures(b, fee):
     }
 
 
-def recompute(opened, paper, doc, header, data, at, rows, fields):
-    """Use both costs on the very same book definition. Only the ordinary paper was issued."""
+def registered(opened, paper, doc, header, data, at, rows, fields):
+    """Decode the authenticated definition and the exact market inputs of its chosen cell."""
     version = stores.bound(opened, doc)
     if version not in (1, 2):
         raise ValueError('only the first two market replays are supported')
@@ -1413,6 +1413,15 @@ def recompute(opened, paper, doc, header, data, at, rows, fields):
     raw = memoryview(data)
     grid = np.frombuffer(raw, dtype='<i8', count=rows, offset=at).copy()
     panel = _load(names, grid, interval, venue, raw[at + 8 * rows :], fields, one.panel_inputs)
+    hashes = {'panel_sha256': panel.digest(), 'inputs_sha256': panel.inputs_digest(one.panel_inputs)}
+    if any(paper[key] != value for key, value in hashes.items()):
+        raise ValueError('the decoded market inputs differ from the published ones')
+    return proc, panel, version, hashes
+
+
+def recompute(opened, paper, proc, panel, version, hashes):
+    """Use both costs on the same book definition. Only the ordinary paper was issued."""
+    grid, cell = panel.grid, opened['cell']
     args = proc, cell, panel, opened['start_ms'], opened['end_ms']
     b = book(*args, version=version)
     ordinary = {
@@ -1421,8 +1430,7 @@ def recompute(opened, paper, doc, header, data, at, rows, fields):
         'bars': b.i1 - b.i0,
         'markets': len(b.members),
         **figures(b, FEE_BPS),
-        'panel_sha256': panel.digest(),
-        'inputs_sha256': panel.inputs_digest(one.panel_inputs),
+        **hashes,
     }
     if json.dumps(ordinary, allow_nan=False, sort_keys=True) != json.dumps(paper, allow_nan=False, sort_keys=True):
         different = sorted(

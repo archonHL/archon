@@ -77,6 +77,31 @@ computers. If this happens, keep both files and check the fields in the error me
 the original figures on x86-64 Linux with Python 3.12, NumPy 2.5.4 and OpenBLAS. On an Apple silicon
 Mac with the same Python and NumPy versions, two trials differed in the last decimal places.
 
+## Test the settings on earlier prices
+
+With the replay extra installed, use the same two files to see how the strategy would have done on
+past prices. You can try this with W3.
+
+```sh
+archon-judge panel timeline prices.zip --history
+```
+
+The calculation ends at the opening close. It leaves out later markets, the funding owed after that
+close and every return earned during the trial. `history.through_utc` gives the cutoff and
+`history.markets` counts markets with a price by then.
+
+At the first close on or after each January and July boundary, the test chooses settings using the
+[earlier periods](standard.md). It then measures the next period with those settings. A change incurs
+the cost of selling and buying the whole portfolio at the highest charge among its opening holdings.
+The two runs choose independently, so higher fees can change which settings win. In each entry of
+`history.levels`, look under `windows` for the period, the choice in `cell`, the return and worst fall,
+and how buying and holding compared.
+
+This is a fresh calculation on the published archive. The archive can contain corrections received
+after the original test. It cannot establish the original verdict or a place in the rankings.
+Some trials have too little earlier history to make a choice. Others can omit inputs that only an
+unchosen setting needs. The command stops in either case. You can still use `--procedure` on its own.
+
 ## Use your own weights
 
 Save this as `weights` to put half the portfolio in Bitcoin from the first close. A time of 1 means
