@@ -92,7 +92,7 @@ strategies on first-party Hyperliquid perpetuals with no extra fee. The strategy
 breakout, follow a simple moving average or momentum, or trade mean reversion. It can name specific
 markets and wait one bar before trading.
 
-Rule 5 supports two filters. When a strategy uses both, both must pass at the decision close.
+Rule 5 supports three filters. Every filter the strategy uses must pass at the decision close.
 
 - `btc_sma` requires Bitcoin to close above its simple moving average over the registered number
   of days. The reader needs the BTC column even when the strategy trades other markets. The
@@ -100,6 +100,14 @@ Rule 5 supports two filters. When a strategy uses both, both must pass at the de
 - `breadth` requires at least `min_pct` percent of the eligible markets to close above their own
   simple moving averages. A market counts only if the strategy includes it, it has enough history
   and it traded at that close. If none qualify, the filter stays closed.
+- `funding` caps each market's annualised funding rate at `max_apr_pct`. The calculation uses
+  the sum for the previous `days` days, ending at the decision close. It leaves out the payment
+  for the next period. A market needs the full lookback before it can qualify.
+
+Two trials can share archived prices and payments even if one started counting funding later.
+For a rule 5 funding filter, the closing line must include `market_archive` set to `true`.
+This confirms that funding starts at each market's first price and needs no separate coverage
+data. Older closing lines still work for the other filters.
 
 With `lag` set to 1, the strategy acts on a decision at the next close. Both closes must allow trading.
 A missed decision does not carry over to the first close after a gap. At each January or July boundary

@@ -34,6 +34,8 @@ def _trial(timeline):
                 raise ValueError('a record line differs from the timeline')
             if row is opened:
                 opened = saved
+            elif saved.get('market_archive', True) is not True:
+                raise ValueError('the trial did not release its market archive')
         if 'procedure' in timeline:
             procedure = timeline['procedure']
             record._check_definition(procedure, opened['procedure_hash'], 'trial')
@@ -41,7 +43,9 @@ def _trial(timeline):
     paper = closed['paper']
     start, end = record._ms(opened['start_utc']), record._ms(opened['end_utc'])
     written = record._ms(closed['written_utc'])
-    if not (type(opened['seq']) is type(closed['window']) is type(closed['seq']) is int and opened['seq'] == closed['window']
+    if not (closed.get('market_archive', True) is True
+            and type(opened['seq']) is type(closed['window']) is type(closed['seq']) is int
+            and opened['seq'] == closed['window']
             and opened['procedure_hash'] == closed['procedure_hash'] and 0 < opened['seq'] < closed['seq']
             and record._ms(opened['written_utc']) < start < end <= written <= time.time_ns() // 1_000_000
             and record._ms(paper['first_close_utc']) == start and record._ms(paper['last_close_utc']) == end
@@ -179,7 +183,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
                 raise ValueError('install the replay extra to run a strategy') from exc
             raise
         proc, prices, version, hashes = market.registered(
-            opened, paper, timeline['procedure'], header, data, at, count, fields, execution)
+            opened, closed, timeline['procedure'], header, data, at, count, fields, execution)
         if procedure:
             result['replay'] = market.recompute(opened, paper, proc, prices, version, hashes)
         if history or selection:

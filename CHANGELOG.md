@@ -1,5 +1,11 @@
 # What's new
 
+## 3.28.0 · Check a funding limit
+
+The [reader](docs/panels.md) can now test a rule 5 funding limit when the closing line confirms
+that the archive covers the trial. Sharing the same price and funding files with another trial
+does not establish that.
+
 ## 3.27.0 · Check market breadth
 
 The [reader](docs/panels.md) can check a rule 5 strategy that buys only when enough markets

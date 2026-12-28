@@ -1274,7 +1274,7 @@ def figures(b, fee):
     }
 
 
-def registered(opened, paper, doc, header, data, at, rows, fields, execution):
+def registered(opened, closed, doc, header, data, at, rows, fields, execution):
     """Decode the authenticated definition and the exact market inputs of its chosen cell."""
     version = stores.bound(opened, doc)
     if (version == stores.NEW_REPLAY) != (execution is not None):
@@ -1282,6 +1282,8 @@ def registered(opened, paper, doc, header, data, at, rows, fields, execution):
     proc = Procedure.from_json(doc)
     if proc.hash != opened['procedure_hash']:
         raise ValueError('the reconstructed strategy differs from its registration')
+    if proc.replay and any(g['kind'] == 'funding' for g in proc.gates) and closed.get('market_archive') is not True:
+        raise ValueError('the closing line does not confirm funding coverage')
     cell = opened['cell']
     one = proc.pinned(cell)
     venue, interval, names = header
@@ -1291,7 +1293,7 @@ def registered(opened, paper, doc, header, data, at, rows, fields, execution):
     prices = raw[start : start + 16 * rows * len(names)]
     panel = _load(names, grid, interval, venue, prices, fields, one.panel_inputs, execution)
     hashes = {'panel_sha256': panel.digest(), 'inputs_sha256': panel.inputs_digest(one.panel_inputs)}
-    if any(paper[key] != value for key, value in hashes.items()):
+    if any(closed['paper'][key] != value for key, value in hashes.items()):
         raise ValueError('the decoded market inputs differ from the published ones')
     return proc, panel, version, hashes
 
