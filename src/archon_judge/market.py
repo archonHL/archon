@@ -1209,6 +1209,16 @@ def continued(one, panel, i0, i1, fee, memo):
     return cols, curve / curve[0], held, holds
 
 
+def fixed_charges(venue, names, extra) -> bool:
+    """The original combined store charged each prefixed market the same extra fee."""
+    if venue == record.HYPERLIQUID:
+        return not np.any(extra) and all(':' not in name for name in names)
+    return venue == record.HYPERLIQUID_ALL and all(
+        amount == (stores.HIP3_EXTRA_FEE_BPS if ':' in name else 0)
+        for name, amount in zip(names, np.broadcast_to(extra, len(names)))
+    )
+
+
 def _load(names, grid, interval, venue, prices, fields, inputs, execution=None):
     """Allocate aligned arrays even when the length of the preceding JSON isn't divisible by eight."""
     rows, cols = len(grid), len(names)
@@ -1252,9 +1262,8 @@ def _load(names, grid, interval, venue, prices, fields, inputs, execution=None):
     if execution is not None:
         flags, events = execution
         trading = np.frombuffer(flags, dtype='?').copy().reshape(rows, cols)
-        if (venue != record.HYPERLIQUID or any(':' in name for name in names) or np.any(values['extra_fee_bps'])
-                or (trading & ~valid).any()):
-            raise ValueError('replay 5 needs first-party markets with priced trades and fixed charges')
+        if not fixed_charges(venue, names, values['extra_fee_bps']) or (trading & ~valid).any():
+            raise ValueError('replay 5 needs priced trades and the fixed charge for each market')
         volume = values.get('volume')
         if volume is not None:
             executable = volume > 0
@@ -1292,10 +1301,11 @@ def registered(opened, closed, doc, header, data, at, rows, fields, execution):
     version = stores.bound(opened, doc)
     if (version == stores.NEW_REPLAY) != (execution is not None):
         raise ValueError('the replay and market clock disagree')
-    proc = Procedure.from_json(doc)
+    proc = Procedure.from_json(doc, venue=header[0])
     if proc.hash != opened['procedure_hash']:
         raise ValueError('the reconstructed strategy differs from its registration')
-    if proc.replay and any(g['kind'] == 'funding' for g in proc.gates) and closed.get('market_archive') is not True:
+    if (proc.replay and closed.get('market_archive') is not True
+            and (header[0] == record.HYPERLIQUID_ALL or any(g['kind'] == 'funding' for g in proc.gates))):
         raise ValueError('the closing line does not confirm funding coverage')
     cell = opened['cell']
     one = proc.pinned(cell)

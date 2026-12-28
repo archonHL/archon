@@ -20,6 +20,7 @@ FORWARD_DAYS = 50
 DAY_MS = 86_400_000
 EXTRAS = ('liquid', 'lag', 'shorts', 'sleeves', 'classes', 'store', 'tranches', 'costs', 'replay')
 NEW_REPLAY = 5
+HIP3_EXTRA_FEE_BPS = 4.5
 
 
 def bound(opened: Mapping, procedure: Mapping | None = None) -> int:

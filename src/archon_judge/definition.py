@@ -144,7 +144,8 @@ class Procedure:
             self.family not in ('hold', 'breakout', 'sma', 'sma-cross', 'momentum', 'revert', 'burst')
             or self.construction != {'kind': 'equal'} or self.sides != 'long'
             or self.classes or self.sleeves or self.shorts
-            or any(not isinstance(m, str) or not re.fullmatch(r'[a-zA-Z0-9_.-]{1,20}', m) for m in self.markets)
+            or any(not isinstance(m, str) or not re.fullmatch(r'(?:[a-z0-9]{1,10}:)?[a-zA-Z0-9_.-]{1,20}', m)
+                   or self.store and ':' in m for m in self.markets)
         ):
             raise ProcedureError('replay 5 needs a long equal hold, breakout, sma, sma-cross, momentum, revert or burst')
         if self.family == 'sma-cross' and not self.replay:
@@ -456,7 +457,7 @@ class Procedure:
         }
 
     @classmethod
-    def from_json(cls, doc) -> Procedure:
+    def from_json(cls, doc, *, venue: str | None = None) -> Procedure:
         """Read the entire registration before selecting the cell.
 
         A document may leave out an empty ``markets``, ``gates`` or any of ``EXTRAS``, as one recorded before
@@ -510,7 +511,7 @@ class Procedure:
             raise ProcedureError('kind, rank and rebalance are strings')
         if not all(isinstance(v, (str, int, float)) for c in doc['grid'] for v in c.values()):
             raise ProcedureError('parameter values are numbers or names')
-        return cls(
+        proc = cls(
             **{
                 **doc,
                 'grid': tuple(dict(c) for c in doc['grid']),
@@ -523,6 +524,9 @@ class Procedure:
                 'sleeves': tuple((s['name'], cls.from_json(s['procedure'])) for s in doc['sleeves']),
             }
         )
+        if proc.replay and venue != record.HYPERLIQUID_ALL and any(':' in m for m in proc.markets):
+            raise ProcedureError('a named builder market needs a combined archive')
+        return proc
 
     @property
     def hash(self) -> str:

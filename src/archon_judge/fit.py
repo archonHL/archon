@@ -157,11 +157,11 @@ def both(proc: Procedure, panel: Panel, *, version: int) -> dict:
     if panel.interval != proc.interval or panel.venue not in (HYPERLIQUID, HYPERLIQUID_ALL):
         raise StandardError('expected the registered market clock and venue')
     if masked and (
-        panel.venue != HYPERLIQUID or any(':' in name for name in panel.names) or np.any(panel.extra_fee_bps)
+        not market.fixed_charges(panel.venue, panel.names, panel.extra_fee_bps)
         or panel.trading is None or panel.trading.dtype != np.bool_ or panel.trading.shape != panel.close.shape
         or not np.array_equal(panel.trading, panel.observed) or (panel.trading & ~np.isfinite(panel.close)).any()
     ):
-        raise StandardError('expected first-party replay 5 prices and execution flags')
+        raise StandardError('expected replay 5 prices, fixed charges and execution flags')
     if panel.funding_known is not None or not masked and (
         panel.trading is not None or panel.observed is not None or panel.events
     ):
@@ -293,11 +293,23 @@ def selected(proc: Procedure, panel: Panel, version: int, opened: dict, screen: 
     end = int(np.searchsorted(panel.grid, cutoff))
     if end < 1 or end >= len(panel.grid) or panel.grid[end] != cutoff:
         return result
-    declared = proc.markets if version == market.stores.NEW_REPLAY else ()
-    earlier = through_opening(panel, end, declared=declared)
-    if (any(getattr(earlier, key, None) is None for key in proc.panel_inputs)
-            or earlier.digest() != proof['panel_sha256']
-            or earlier.inputs_digest(proc.panel_inputs) != proof['inputs_sha256']):
+    if any(getattr(panel, key, None) is None for key in proc.panel_inputs):
+        return result
+    candidates = [()]
+    if version == market.stores.NEW_REPLAY:
+        candidates = [proc.markets]
+        # The original store can also contain markets that never traded, even outside the strategy.
+        # Try those empty columns together. Never guess subsets or include a later price.
+        empty = tuple(panel.names[j] for j in np.flatnonzero(panel.first == len(panel.grid)))
+        if not set(empty).issubset(proc.markets):
+            candidates.append(proc.markets + empty)
+    for declared in candidates:
+        earlier = through_opening(panel, end, declared=declared)
+        if (earlier.digest() == proof['panel_sha256']
+                and earlier.inputs_digest(proc.panel_inputs) == proof['inputs_sha256']):
+            break
+        earlier = None  # Release the copied prefix before building another.
+    else:
         return result
     result['inputs_match'] = True
     # Calculate the daily book and BTC once, even if the reader supplied a separate comparison.

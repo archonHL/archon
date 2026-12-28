@@ -1,5 +1,13 @@
 # What's new
 
+## 3.34.0 · Replay fixed fees across Hyperliquid markets
+
+The [panel reader](docs/panels.md#which-markets-can-the-rule-use) can now check rule 5
+trials that include builder markets. It checks the charge on each market before fitting
+the strategy or replaying the trial. For an [earlier choice](docs/panels.md#check-the-earlier-choice),
+it can also recover columns of markets that never traded. Both recorded fingerprints
+must match before it runs the test.
+
 ## 3.33.0 · Check one completed outside trial
 
 Run [`archon-judge receipt`](docs/record.md#check-one-completed-outside-trial) on a

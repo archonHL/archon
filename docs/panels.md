@@ -88,7 +88,7 @@ rule to use. The command supports market data alone, fixed charges and portfolio
 interval in every part. It stops if the registration, record lines or required market inputs are missing.
 
 Rule 5 also carries the strategy from its earlier boundary. The reader supports long, equal-weight
-strategies on first-party Hyperliquid perpetuals with no extra fee. The strategy can hold, trade a
+strategies on Hyperliquid perpetuals with fixed charges. The strategy can hold, trade a
 breakout, follow a simple moving average, trade a moving average crossover, follow momentum,
 trade mean reversion or buy after a sharp rise. It can name markets and wait one bar before trading.
 
@@ -167,6 +167,12 @@ confirms that every field matches.
 
 ### Which markets can the rule use?
 
+For rule 5 on `hyperliquid-all`, the closing line must confirm the archive with
+`market_archive` set to `true`. The reader checks the fixed fee on each side of a trade.
+First-party markets carry no extra charge. Markets with an exchange prefix pay an extra
+4.5 basis points. An explicit list of markets can include a builder market by its full
+name, including the prefix. The reader stops on a fee schedule that varies by date.
+
 Look for `store` in the original definition. A rule that sets it to `hyperliquid` can use only
 perpetuals with no exchange prefix and no extra fee. For example, a prefixed symbol stays out
 even when its extra fee is zero. Naming an excluded market stops the replay.
@@ -222,9 +228,12 @@ archon-judge panel timeline prices.zip --selection
 
 This command requires an opening that identifies the earlier test. Under rule 5 a strategy
 may name a market that had no trades yet. The reader keeps an empty column for that name
-only when checking the earlier test against both recorded fingerprints. The same archive
-can leave the opening date ambiguous, so `--history` still stops if a named market has no
-price by then. You can use `--procedure` separately to check the trial itself.
+only when checking the earlier test against both recorded fingerprints. If the fingerprints
+differ, it also tries keeping every market with no price anywhere in the archive. It checks
+those extra columns together and requires both fingerprints to match.
+
+The same archive can leave the opening date ambiguous, so `--history` still stops if a named
+market has no price by then. You can use `--procedure` separately to check the trial itself.
 
 The reader cuts the archive back to `selection.through_utc` and compares the prices, funding and
 other market inputs for every setting with the two fingerprints in the opening. If either differs,
