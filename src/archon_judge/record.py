@@ -13,6 +13,7 @@ that it was removed. The kinds of line:
   whose daily returns are kept beside the record.
 - ``window-open``, ``window-close``, ``window-unscored``, ``demotion``: forward windows (``archon_judge.windows``).
 - ``submission``: a sealed outside entry counted only on its own track.
+- ``submission-open``, ``submission-close``, ``submission-unscored``: outside windows linked to that receipt.
 - ``flagship``: which strategy hosted accounts trade.
 
 ``rows`` checks the chain, and ``check`` holds every verdict and window to the rules.
@@ -24,7 +25,7 @@ import hmac
 import json
 import math
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -32,7 +33,7 @@ from typing import Mapping, Sequence
 
 from archon_judge import standard, windows
 
-KINDS = ('genesis', 'register', 'spend', 'verdict', 'window-open', 'window-close', 'window-unscored', 'demotion', 'flagship', 'submission')
+KINDS = ('genesis', 'register', 'spend', 'verdict', 'window-open', 'window-close', 'window-unscored', 'demotion', 'flagship', 'submission', 'submission-open', 'submission-close', 'submission-unscored')
 HYPERLIQUID = 'hyperliquid'
 HYPERLIQUID_ALL = 'hyperliquid-all'
 HYPERLIQUID_SPOT = 'hyperliquid-spot'
@@ -88,6 +89,10 @@ def verify_reveal(commitment: str, salt: bytes, body: bytes) -> None:
     digest.update(canonical)
     if not hmac.compare_digest(digest.digest(), bytes.fromhex(commitment)):
         raise RecordError('the supplied salt and body do not match the commitment')
+
+
+def _check_trials(found) -> dict:
+    return submission_windows(found, windows.FORWARD_DAYS, windows.INPUT_GRACE_DAYS, windows.width_ms)
 
 
 def rows(data: bytes) -> list[dict]:
@@ -573,41 +578,120 @@ def matches_selection(rows, opened: dict) -> bool:
 OUTSIDE = ('public', 'public-book')
 
 
+SUBMISSION_TRIALS = tuple(k for k in KINDS if k.startswith('submission-'))
+
+
+def _submission_time(stamp) -> datetime:
+    if isinstance(stamp, str) and stamp.endswith(('Z', '+00:00')):
+        try:
+            parsed = _trial_time(stamp)
+            if parsed.isoformat(timespec='seconds') == stamp.replace('Z', '+00:00'):
+                return parsed
+        except ValueError:
+            pass
+    raise RecordError('invalid submission time')
+
+
 def check_submission(row: dict, seen: set, earlier=()) -> None:
     """Keep outside attempts in one namespace and validate the whole batch before writing a line."""
     store = row.get('store')
+    if row['kind'] in SUBMISSION_TRIALS:
+        digest = row.get('commitment')
+        if not isinstance(digest, str) or digest not in seen and digest not in earlier:
+            raise RecordError('submission window needs an earlier receipt')
+        return
     if row['kind'] != 'submission':
         if store in OUTSIDE or row.get('venue') in OUTSIDE or 'commitment' in row or 'submitter' in row:
             raise RecordError('outside attempts need a sealed submission')
         return
-    alias, digest, stamp = row.get('submitter'), row.get('commitment'), row.get('written_utc')
+    alias, digest = row.get('submitter'), row.get('commitment')
     fields = {'kind', 'seq', 'prev_sha256', 'written_utc', 'store', 'submitter', 'commitment'}
     if row.get('archived') is True:
         fields.add('archived')
         if row.get('bound') is True:
             fields.add('bound')
     if (store not in OUTSIDE or set(row) != fields
-            or not isinstance(stamp, str) or not stamp.endswith(('Z', '+00:00'))
             or not isinstance(alias, str) or not re.fullmatch('[0-9a-f]{32}', alias)
             or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)):
         raise RecordError('invalid sealed submission')
-    try:
-        if _trial_time(stamp).isoformat(timespec='seconds') != stamp.replace('Z', '+00:00'):
-            raise ValueError
-    except ValueError:
-        raise RecordError('invalid submission time') from None
+    _submission_time(row.get('written_utc'))
     if digest in seen or digest in earlier:
         raise RecordError('submission already counted')
     seen.add(digest)
 
 
+def submission_windows(rows, days: int, grace: int, width_ms) -> dict:
+    """Check outside clocks, reveals and wallet capacity independently of any desk window."""
+    receipts, active, through, seats, latest = {}, {}, {}, {}, {}
+    common = {'kind', 'seq', 'prev_sha256', 'written_utc', 'store', 'commitment'}
+    for row in rows:
+        kind = row['kind']
+        if kind == 'submission':
+            receipts[row['commitment']] = row
+            continue
+        if kind not in SUBMISSION_TRIALS:
+            continue
+        try:
+            key = row['commitment']
+            receipt = receipts[key]
+            alias = receipt['submitter']
+            now = _submission_time(row['written_utc'])
+            if (receipt.get('bound') is not True or receipt['store'] != row['store']
+                    or now < _trial_time(receipt['written_utc']) or now < latest.get(alias, now)):
+                raise ValueError
+            latest[alias] = now
+            if kind == 'submission-open':
+                start, end = (_trial_time(row[k]) for k in ('start_utc', 'end_utc'))
+                if (set(row) != common | {'start_utc', 'end_utc'}
+                        or start.strftime('%Y-%m-%dT%H:00Z') != row['start_utc']
+                        or end.strftime('%Y-%m-%dT%H:00Z') != row['end_utc']
+                        or start <= now or end - start != timedelta(days=days) or start < through.get(key, start)
+                        or seats.get(alias, 0) >= 5):
+                    raise ValueError
+                active[row['seq']] = row
+                through[key] = end
+                seats[alias] = seats.get(alias, 0) + 1
+                continue
+            ref = row['opening']
+            opened = active.pop(ref)
+            end = _trial_time(opened['end_utc'])
+            if type(ref) is not int or opened['commitment'] != key or now < end:
+                raise ValueError
+            seats[alias] -= 1
+            if kind == 'submission-unscored':
+                if set(row) != common | {'opening'} or now - end < timedelta(days=grace):
+                    raise ValueError
+                continue
+            proofs = {'report_sha256'}
+            if row['store'] == 'public-book':
+                proofs.add('posts_sha256')
+            salt = bytes.fromhex(row['salt'])
+            body = json.dumps(row['body'], sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+            # The interval was itself sealed. Its first eligible close can be checked at reveal.
+            bar = width_ms(row['body']['interval']) // 1000
+            written = int(_trial_time(opened['written_utc']).timestamp())
+            if (set(row) != common | proofs | {'opening', 'salt', 'body'}
+                    or _trial_time(opened['start_utc']).timestamp() != (written // bar + 1) * bar
+                    or not all(re.fullmatch('[0-9a-f]{64}', row[p]) for p in proofs)
+                    or not isinstance(row['body'], dict) or not salt or salt.hex() != row['salt']
+                    or hashlib.sha256(salt + body).hexdigest() != key):
+                raise ValueError
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+            raise RecordError(f"invalid submission window on line {row['seq']}") from None
+    return active
+
+
 def submission_counts(rows) -> dict[str, dict[str, int]]:
     """Count sealed attempts by track and public alias, including ones that never returned a score."""
-    seen, counts = set(), {}
+    seen, counts, outside = set(), {}, []
     for row in rows:
         check_submission(row, seen)
+        if row['kind'] == 'submission' or row['kind'] in SUBMISSION_TRIALS:
+            outside.append(row)
         if row['kind'] == 'submission':
             tries = counts.setdefault(row['store'], {})
             alias = row['submitter']
             tries[alias] = tries.get(alias, 0) + 1
+    if len(outside) > len(seen):
+        _check_trials(outside)
     return counts

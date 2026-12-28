@@ -190,6 +190,22 @@ wallet or the signature.
 `submissions` with counts by track and alias. Those counts describe the supplied lines. They cannot
 prove who owns an alias, when an entry arrived, or whether two salts hide the same body.
 
+An outside trial needs a receipt with `bound` set to `true`. Every line repeats the
+receipt's `store` and `commitment`. Each alias can have five open trials across both
+tracks. Trial records for that alias must follow time order.
+
+| Line | What the reader checks |
+| --- | --- |
+| `submission-open` | `start_utc` and `end_utc` are whole hours like `2026-11-05T00:00Z`, 50 days apart. The start follows the line and cannot overlap an earlier trial of the same entry. |
+| `submission-close` | `opening` names the opening line by number. The trial has ended. The `salt` in lowercase hex and the JSON object `body` match the commitment. The line includes `report_sha256` and, for portfolios only, `posts_sha256`. |
+| `submission-unscored` | `opening` names a trial that ended at least 14 days earlier. The entry stays sealed. |
+
+The reveal also lets the reader check that the trial started at the next bar close
+for the interval in the entry. The report and post fingerprints are 64 lowercase
+hexadecimal characters. Checking
+these fields alone tells you nothing about the contents of a report or the timing
+of individual posts. The trial lines leave the original count of attempts unchanged.
+
 ## Checking a revealed commitment
 
 A commitment lets someone fix an idea today and show it later. They publish a fingerprint of the idea

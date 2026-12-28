@@ -1,5 +1,11 @@
 # What's new
 
+## 3.32.0 · Check the dates and reveals of sealed trials
+
+The [record reader](docs/record.md#sealed-attempts) checks that an outside trial starts
+after its opening line and that the reveal matches the earlier commitment. It counts
+active trials across both tracks for each alias. An attempt without a score still counts.
+
 ## 3.31.0 · Recognize wallet checks on sealed attempts
 
 The [record reader](docs/record.md#sealed-attempts) accepts receipts that say the writer
