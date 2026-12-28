@@ -1381,7 +1381,19 @@ def _running(panel: Panel, name: str, rows, cols=None) -> tuple[np.ndarray, obje
     if panel.replayed is not None:
         return panel.replayed.running(name, rows), slice(None) if cols is None else np.flatnonzero(cols)
     a = rows(0) if cols is None else rows(0)[:, cols]
-    return np.vstack([np.zeros((1, a.shape[1])), np.cumsum(a, axis=0)]), slice(None)
+    if a.dtype != float or len(a) < 2:
+        return np.vstack([np.zeros((1, a.shape[1])), np.cumsum(a, axis=0)]), slice(None)
+    sums = np.empty_like(a, shape=(len(a) + 1, a.shape[1]), subok=False)
+    sums[0] = 0
+    if a.flags.c_contiguous and a.shape[1] >= 128:
+        # Keep wide rows close in memory. The last sum starts the next block so every addition stays in order.
+        sums[1:] = a
+        for start in range(1, len(a), 32):
+            block = sums[start:start + 33]
+            np.add.accumulate(block, axis=0, out=block)
+    else:
+        np.cumsum(a, axis=0, out=sums[1:])
+    return sums, slice(None)
 
 
 def breadth(panel: Panel, bars: int, allowed: np.ndarray, lo: int = 0) -> np.ndarray:

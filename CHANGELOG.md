@@ -1,5 +1,11 @@
 # What's new
 
+## 3.37.2 · Reuse memory for long price histories
+
+Replay now accumulates funding and market totals in blocks on wide histories.
+Each market still adds its observations in date order. A replay that resumes
+from a saved total uses the same calculation as before.
+
 ## 3.37.1 · Keep the correct short through a trading freeze
 
 After a liquidation, a frozen holding can use all available capital. Rounding could
