@@ -47,7 +47,7 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _unique(pairs):
+def unique_fields(pairs):
     found = {}
     for key, value in pairs:
         if key in found:
@@ -77,7 +77,7 @@ def verify_reveal(commitment: str, salt: bytes, body: bytes) -> None:
         return number
 
     try:
-        doc = json.loads(body.decode('utf-8'), object_pairs_hook=_unique, parse_float=finite, parse_constant=finite)
+        doc = json.loads(body.decode('utf-8'), object_pairs_hook=unique_fields, parse_float=finite, parse_constant=finite)
         canonical = json.dumps(doc, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode()
     except (UnicodeError, ValueError, RecursionError):
         raise RecordError('the revealed body must be UTF-8 JSON with unique keys and finite numbers') from None
@@ -95,7 +95,7 @@ def rows(data: bytes) -> list[dict]:
     out, previous = [], None
     for seq, text in enumerate(lines, start=1):
         try:
-            row = json.loads(text, object_pairs_hook=_unique)
+            row = json.loads(text, object_pairs_hook=unique_fields)
         except ValueError:
             raise RecordError(f'line {seq} is not a record') from None
         if (not isinstance(row, dict) or row.get('seq') != seq or row.get('prev_sha256') != previous
@@ -247,7 +247,7 @@ def _verdict(r: Mapping, n: int, bodies: Path | None) -> Mapping:
     except FileNotFoundError:
         raise RecordError(f'{at}: its whole verdict is missing') from None
     try:
-        doc = json.loads(whole, object_pairs_hook=_unique)
+        doc = json.loads(whole, object_pairs_hook=unique_fields)
     except (ValueError, RecursionError):
         raise RecordError(f'{at}: its whole verdict must be JSON with unique keys') from None
     if not isinstance(doc, dict):

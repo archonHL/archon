@@ -117,6 +117,13 @@ This one made 200% in two years, and its answer ends like this:
 
 The other, `examples/steady.csv`, made less than half as much, and it passes. [Try yours](docs/your-own-strategy.md).
 
+Have weights and prices instead of daily returns? [Replay the portfolio](docs/book.md) and see its
+value at each close after trading fees and funding.
+
+```sh
+uvx --from . archon-judge book examples/book.json
+```
+
 ## A record nobody can quietly rewrite
 
 The desk writes down every full test it runs, failures included. Each line carries a fingerprint of the line before

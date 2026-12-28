@@ -13,7 +13,7 @@ from datetime import datetime
 from itertools import accumulate
 from pathlib import Path
 
-from archon_judge import __version__, luck, record, returns, standard, windows
+from archon_judge import __version__, book, luck, record, returns, standard, windows
 
 PROG = 'archon-judge'
 STORE = 'hyperliquid'
@@ -367,6 +367,9 @@ def parser() -> argparse.ArgumentParser:
     te.add_argument('--tries', type=int, help='how many times you tried the idea, the failures too (needed)')
     te.add_argument('--json', dest='as_json', action='store_true', help='print the verdict as JSON')
 
+    replay = sub.add_parser('book', help='replay a portfolio from its signed weights, prices and funding')
+    replay.add_argument('file', type=Path, metavar='FILE', help='a JSON file like examples/book.json')
+
     cu = sub.add_parser('cut', help='the bar a p-value has to get under after NEFF tries')
     cu.add_argument('neff', type=int, metavar='NEFF')
 
@@ -392,6 +395,10 @@ def run(args: argparse.Namespace) -> int:
         return show_luck(args.tries, args.days, args.seed)
     if args.command == 'test':
         return show_test(args.file, args.tries, args.as_json)
+    if args.command == 'book':
+        data = json.loads(args.file.read_text(encoding='utf-8'), object_pairs_hook=record.unique_fields)
+        print(json.dumps(book.replay(data), allow_nan=False))
+        return 0
     if args.command == 'cut':
         return show_cut(args.neff)
     if args.command == 'demo':
@@ -408,7 +415,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == 'test' and args.tries is None:
         print(f'{PROG}: {TRIES_HELP}', file=sys.stderr)
         return 2
-    usage = args.command in ('luck', 'test', 'cut', 'demo')  # a bad value or file here is a usage error, not a refusal
+    usage = args.command in ('luck', 'test', 'book', 'cut', 'demo')  # a bad value or file here is a usage error, not a refusal
     try:
         return run(args)
     except BrokenPipeError:

@@ -72,11 +72,36 @@ def test_test_says_why_it_needs_the_tries(capsys):
 
 
 @pytest.mark.parametrize('args', [['test', 'no-such-file', '--tries', '1'], ['test', STEADY, '--tries', '0'],
-                                  ['cut', '0']])
+                                  ['cut', '0'], ['book', 'no-such-file'], ['book', STEADY]])
 def test_a_bad_value_or_file_is_one_line_and_exits_2(capsys, args):
     assert main(args) == 2
     said = capsys.readouterr()
     assert said.out == '' and said.err.startswith('archon-judge: ') and said.err.count('\n') == 1
+
+
+def test_book_uses_only_earlier_posts_and_pays_for_what_it_holds(capsys):
+    assert main(['book', str(ROOT / 'examples/book.json')]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['ms'] == [1000, 2000, 3000, 4000]
+    # The first post misses the doubling. Its long then gains 5%, the short 0.4%, and funding costs 0.042%.
+    # The next post misses the last rise too, so the long earns another 5.5% of starting capital.
+    low, high = result['curves']
+    for run, bps in ((low, standard.FEE_BPS), (high, standard.STRESS_FEE_BPS)):
+        net = 1 - (0.5 * bps + 0.04 * (bps + 2)) / 10_000
+        assert run['fee_bps'] == bps
+        assert run['equity'] == pytest.approx([1, 1, net * 1.05358, net * 1.10858])
+
+
+@pytest.mark.parametrize('old, new', [
+    ('0.5, -0.04', '0.99, -0.04'), ('"ms": 2000', '"ms": 1000'), ('0.001, 0.002', '0.001'),
+    ('0.001', 'NaN'), ('"funding"', '"missing"'), ('"A", "B"', '"A", "A"'),
+    ('100, 50', '0, 50'), ('"posts":', '"posts": [], "posts":'),
+])
+def test_book_refuses_incomplete_or_ambiguous_inputs(tmp_path, capsys, old, new):
+    path = tmp_path / 'book.json'
+    path.write_text((ROOT / 'examples/book.json').read_text().replace(old, new, 1))
+    assert main(['book', str(path)]) == 2
+    assert capsys.readouterr().out == ''
 
 
 def test_cut_states_the_bar(capsys):

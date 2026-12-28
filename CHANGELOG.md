@@ -1,5 +1,10 @@
 # What's new
 
+## 3.3.0 · Replay a portfolio from its weights
+
+Run `archon-judge book examples/book.json` to follow a portfolio through each close. The two curves
+include trading fees and funding. [See how the timing works](docs/book.md).
+
 ## 3.2.0 · Check which rules a live trial follows
 
 - **`verify` reads replay 5.** When a record includes the strategy definition, the trial must follow

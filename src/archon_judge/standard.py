@@ -29,6 +29,8 @@ from typing import Callable, Mapping, Sequence
 
 FEE_BPS = 5.5
 STRESS_FEE_BPS = 8.5
+SHORTS = {'cap_pct': 5.0, 'squeeze_pct': 50.0, 'min_age_days': 0}
+LIQUIDATION = 2.0
 FIT_DAYS = 365
 FWER = 0.05
 MAX_CELLS = 100
