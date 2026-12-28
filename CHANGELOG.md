@@ -1,5 +1,11 @@
 # What's new
 
+## 3.20.0 · Check three more strategies across gaps in trading
+
+[Replay a completed trial](docs/panels.md#check-which-strategy-ran) for a moving average,
+momentum or mean reversion under rule 5. You can also check a registration that names its
+markets. A carried price can value a holding without triggering a decision.
+
 ## 3.19.0 · Check every day behind a trial’s earlier test
 
 On trials that include the [daily index returns](docs/panels.md#check-the-earlier-choice),

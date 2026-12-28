@@ -87,9 +87,12 @@ earlier January or July boundary, then measures the change over the trial. The o
 rule to use. The command supports market data alone, fixed charges and portfolios with the same bar
 interval in every part. It stops if the registration, record lines or required market inputs are missing.
 
-Rule 5 also carries the strategy from its earlier boundary. The reader supports a long, equal-weight
-hold or breakout on first-party Hyperliquid perpetuals with no extra fee. The registration must leave
-the market list empty and use no filters, delay or other options. A missing quote freezes a position.
+Rule 5 also carries the strategy from its earlier boundary. The reader supports long, equal-weight
+strategies on first-party Hyperliquid perpetuals with no extra fee. The strategy can hold, trade a
+breakout, follow a simple moving average or momentum, or trade mean reversion. It can name specific
+markets. Filters, delay and other options are unsupported.
+
+A missing quote freezes a position. A carried price cannot trigger an exit or reset a mean reversion trade.
 If the strategy must sell it at a January or July changeover or value it at the end, the calculation
 stops. A forced payout settles the position. The passive comparison keeps that cash until its next
 rebalance, even if the market reopens.
@@ -138,7 +141,8 @@ and how buying and holding compared.
 The archive can contain corrections received after the original test. This calculation tells you
 what the published prices imply at the opening. It gives no place in the rankings.
 Some trials have too little earlier history to make a choice. Others can omit inputs that only an
-unchosen setting needs. The command stops in either case. You can still use `--procedure` on its own.
+unchosen setting needs. A named market with no price by the opening can also leave its listing date
+uncertain. The command stops in either case. You can still use `--procedure` on its own.
 
 ## Check the earlier choice
 

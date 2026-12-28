@@ -6,6 +6,7 @@ one choice for the portfolio and for each of its components.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field, replace
 
 from . import record
@@ -136,10 +137,12 @@ class Procedure:
         ):
             raise ProcedureError('unsupported replay or nested market clock')
         if self.replay and (
-            self.family not in ('hold', 'breakout') or self.construction != {'kind': 'equal'} or self.sides != 'long'
-            or self.markets or self.gates or self.classes or self.sleeves or self.lag or self.liquid or self.shorts
+            self.family not in ('hold', 'breakout', 'sma', 'momentum', 'revert')
+            or self.construction != {'kind': 'equal'} or self.sides != 'long'
+            or self.gates or self.classes or self.sleeves or self.lag or self.liquid or self.shorts
+            or any(not isinstance(m, str) or not re.fullmatch(r'[a-zA-Z0-9_.-]{1,20}', m) for m in self.markets)
         ):
-            raise ProcedureError('replay 5 needs a plain long equal hold or breakout')
+            raise ProcedureError('replay 5 needs a plain long equal hold, breakout, sma, momentum or revert')
         if self.family not in FAMILIES:
             raise ProcedureError(f'unknown family {self.family!r}')
         if self.metric not in METRICS or self.sides not in SIDES:

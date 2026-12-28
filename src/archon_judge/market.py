@@ -40,7 +40,7 @@ from ._prices import (
     btc_trend,
     burst_exposure,
     from_row,
-    stretch,
+    revert_exposure,
     universe,
 )
 from .definition import (
@@ -463,59 +463,6 @@ def rule_path(
     # A gated copy must be refreshed if a later explicit member override needs another column.
     memo.setdefault('path_members', {})[cell] = known.copy()
     return path
-
-
-def market_exposure(
-    proc: Procedure, params: dict, panel: Panel, members: Sequence[int] | None = None, out: np.ndarray | None = None
-) -> np.ndarray:
-    X = np.zeros(panel.close.shape) if out is None else out
-    for j in range(len(panel.names)) if members is None else members:
-        a, b = (panel.first[j], panel.last[j])
-        seed = max(a + proc.warm_bars, panel.funded[j])
-        if seed > b:
-            continue
-        closes = panel.close[a : b + 1, j]
-        x = np.array(_path(proc.family, params, closes, seed - a))
-        if proc.sides == 'long_short':
-            x = x - np.array(_path(proc.family, params, -closes, seed - a))
-        if proc.family == 'listing':
-            x[max(a + _bars(params['days'], proc.interval) - seed, 0) :] = 0.0
-        X[seed : b + 1, j] = x
-    return X
-
-
-def revert_exposure(proc: Procedure, params: dict, panel: Panel) -> np.ndarray:
-    entry, out, hold = (params['entry'], params['exit'], params['hold'])
-    T, M = panel.close.shape
-    seed = np.maximum(panel.first + proc.warm_bars, panel.funded)
-    lo, at, side, since, wait = (0, int(seed.min()) if M else T, np.zeros(M), np.zeros(M, int), np.zeros(M))
-    t = np.arange(lo, T)[:, None]
-    live = (t >= seed[None, :]) & (t <= panel.last[None, :])
-    deciding = live
-    back = max(0, lo - params['n'])
-    score = np.where(deciding, stretch(params, from_row(panel, back))[lo - back :], np.nan)
-    if params['scope'] == 'relative':
-        mine = score[:, universe(proc, panel)]
-        mid, rows = (np.full(T - lo, np.nan), np.isfinite(mine).any(axis=1))
-        mid[rows] = np.nanmedian(mine[rows], axis=1)
-        score = score - mid[:, None]
-    score = np.where(deciding, score, 0.0)
-    two = proc.sides == 'long_short'
-    X = np.zeros((T, M))
-    for i in range(at, T):
-        s, on = (score[i - lo], deciding[i - lo])
-        back = np.where(side > 0, s >= -out, s <= out)
-        leave = (side != 0) & (back | (i - since >= hold) | ~on)
-        wait = np.where(leave, np.where(back, 0.0, side), wait)
-        side = np.where(leave, 0.0, side)
-        reset = (wait > 0) & (s >= -out) | (wait < 0) & (s <= out)
-        wait = np.where(reset, 0.0, wait)
-        flat = (side == 0) & on & (wait == 0)
-        long_, short = (flat & (s <= -entry), flat & (s >= entry) & two)
-        side = np.where(long_, 1.0, np.where(short, -1.0, side))
-        since = np.where(long_ | short, i, since)
-        X[i] = side
-    return X
 
 
 def _trading(panel: Panel, members: np.ndarray, t, *, at_close: bool = False) -> np.ndarray:
@@ -1402,3 +1349,33 @@ def recompute(opened, paper, proc, panel, version, hashes):
         raise ValueError('replay differs from the issued result in ' + ', '.join(different))
     stress = book(*args, version=version, fee_bps=STRESS_FEE_BPS)
     return {'paper': ordinary, 'stress': figures(stress, STRESS_FEE_BPS)}
+
+
+def market_exposure(proc: Procedure, params: dict, panel: Panel, members: Sequence[int] | None = None,
+                    out: np.ndarray | None = None) -> np.ndarray:
+    """Exposure held from each boundary, per market, from its warm-up on, with the state carried throughout.
+
+    The strategy uses closing prices for a long position and their negatives for a short position.
+    This applies the same arithmetic to a new high and a new low, or to prices above and below
+    their averages. A listing book holds nothing once its market has traded ``days`` days.
+    """
+    X = np.zeros(panel.close.shape) if out is None else out
+    for j in range(len(panel.names)) if members is None else members:
+        a, b = panel.first[j], panel.last[j]
+        if panel.trading is not None and b >= a and not panel.trading[b, j]:
+            # A carried mark can value inventory. No signal from the constant tail will be traded.
+            rows = np.flatnonzero(panel.trading[a:b + 1, j])
+            if not len(rows):
+                continue
+            b = a + rows[-1]
+        seed = max(a + proc.warm_bars, panel.funded[j])
+        if seed > b:
+            continue
+        closes = panel.close[a:b + 1, j]
+        x = np.array(_path(proc.family, params, closes, seed - a))
+        if proc.sides == 'long_short':
+            x = x - np.array(_path(proc.family, params, -closes, seed - a))
+        if proc.family == 'listing':
+            x[max(a + _bars(params['days'], proc.interval) - seed, 0):] = 0.0
+        X[seed:b + 1, j] = x if panel.trading is None else np.where(panel.trading[seed:b + 1, j], x, 0.)
+    return X

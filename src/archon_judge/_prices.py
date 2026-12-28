@@ -113,6 +113,61 @@ def stretch(params: dict, panel: Panel) -> np.ndarray:
         return np.where(np.isnan(size), np.nan, np.where(size > 0, 100 * up / size - 50, 0.0))
 
 
+def revert_exposure(proc: Procedure, params: dict, panel: Panel, run=None) -> np.ndarray:
+    """revert: long once a market's stretch (``stretch``) is at or below ``-entry``; two-sided, also short once it is
+    at or above ``entry``.
+
+    scope own reads the market's stretch; relative reads it less the median stretch of the
+    universe's markets deciding at that close, so it fades the markets that moved most against the
+    rest. A position exits once the stretch is back within ``exit`` of zero or past it (a long at
+    ``-exit`` or above, a short at ``exit`` or below), ``hold`` bars after it entered, or when its
+    market stops trading; after a hold it waits until the stretch is back within ``exit`` to enter
+    again. A long that reverts as far as ``entry`` flips short at that close. A market decides
+    from its warm-up on, as ``market_exposure``'s rules do; the squeeze stop and the short cap are
+    the short rules' (``short_rules``, the books). A ``run`` carried on leaves the rows before its own at zero.
+    """
+    entry, out, hold = params['entry'], params['exit'], params['hold']
+    T, M = panel.close.shape
+    seed = np.maximum(panel.first + proc.warm_bars, panel.funded)
+    lo, at, side, since, wait = 0, int(seed.min()) if M else T, np.zeros(M), np.zeros(M, int), np.zeros(M)
+    if run is not None and run.state is not None:
+        at, (side, since, wait) = run.at, run.state
+        lo = min(at, T)
+    t = np.arange(lo, T)[:, None]
+    live = (t >= seed[None, :]) & (t <= panel.last[None, :])
+    if panel.trading is not None:
+        live &= panel.trading[lo:]
+    deciding = live if panel.observed is None else (live & panel.observed[lo:])
+    back = max(0, lo - params['n'])  # a stretch reads its last n closes, and the move into the first of them
+    score = np.where(deciding, stretch(params, from_row(panel, back))[lo - back:], np.nan)
+    if params['scope'] == 'relative':
+        mine = score[:, universe(proc, panel)]
+        mid, rows = np.full(T - lo, np.nan), np.isfinite(mine).any(axis=1)
+        mid[rows] = np.nanmedian(mine[rows], axis=1)
+        score = score - mid[:, None]
+    score = np.where(deciding, score, 0.0)
+    two = proc.sides == 'long_short'
+    X = np.zeros((T, M))
+    for i in range(at, T):
+        if run is not None:
+            run.keep(i, side, since, wait)
+        s, on = score[i - lo], deciding[i - lo]
+        back = np.where(side > 0, s >= -out, s <= out)
+        leave = (side != 0) & (back | (i - since >= hold) | ~on)
+        if panel.observed is not None:
+            leave &= on
+        wait = np.where(leave, np.where(back, 0.0, side), wait)
+        side = np.where(leave, 0.0, side)
+        reset = (wait > 0) & (s >= -out) | (wait < 0) & (s <= out)
+        wait = np.where(reset if panel.observed is None else (reset & on), 0.0, wait)
+        flat = (side == 0) & on & (wait == 0)
+        long_, short = flat & (s <= -entry), flat & (s >= entry) & two
+        side = np.where(long_, 1.0, np.where(short, -1.0, side))
+        since = np.where(long_ | short, i, since)
+        X[i] = side
+    return X
+
+
 def _period(stamp_ms, cadence: str):
     """The UTC day, the week starting Monday (the epoch was a Thursday) or the UTC month a boundary falls in,
     of one stamp or an array of them."""
