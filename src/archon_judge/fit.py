@@ -13,6 +13,7 @@ from .market import (
     Panel,
     StandardError,
     first_test,
+    window_book,
     bought,
     first_row,
     from_row,
@@ -32,23 +33,9 @@ class Unfitted(StandardError):
     """There is too little history before the first test."""
 
 
-def _picked(proc: Procedure, params: dict, i0: int, memo: dict, fee: float) -> dict:
-    """The cell ``proc`` traded from boundary ``i0`` in the walk-forward: ``params``, and for a portfolio each
-    sleeve's pick there under ``sleeves``, as accepted by ``Procedure.pinned``."""
-    return {**params, 'sleeves': memo['picks', fee][i0]} if proc.sleeves else dict(params)
-
-
 def dearest(panel: Panel, fee: float, held: np.ndarray) -> float:
     """Highest side charge among the markets held at the switch."""
     return float(np.max(panel.fees(fee, held))) if len(held) else fee
-
-
-def _charged(panel: Panel, fee_bps: float) -> float | dict:
-    """Charge per side, or a count of markets at each charge when they differ."""
-    extra = panel.extra_fee_bps
-    charged = fee_bps + np.broadcast_to(np.asarray(extra, float), (len(panel.names),))
-    values = sorted(set(charged.tolist()))
-    return values[0] if len(values) == 1 else {f'{v:g}': int((charged == v).sum()) for v in values}
 
 
 def _book_input(proc, params, a, memo, fee):
@@ -101,7 +88,7 @@ def _select(proc, panel, fee, memo):
     stamps = [g[a : b + 1] for a, b, _ in wins]
     segs = [
         [
-            market.window_book(_book_input(proc, params, a, memo, fee), params, panel, a, b, mem, fee, memo)
+            _priced_book(_book_input(proc, params, a, memo, fee), params, panel, a, b, mem, fee, memo)
             for a, b, mem in wins
         ]
         for params in proc.grid
@@ -155,69 +142,28 @@ def _select(proc, panel, fee, memo):
 
 def walk(proc: Procedure, panel: Panel, fee_bps: float) -> dict:
     """Join the test windows chosen on earlier closes at this cost. Keep both comparison curves."""
-    # Both early clocks use version two for fitting. They differ when trading the chosen settings.
-    exposures = {'replay_version': 2}
+    exposures = {'replay_version': proc.replay or 2}
     fee = fee_bps / 10_000
     s = _select(proc, panel, fee, exposures)
-    wins, first, holds, hold_figures, oos = s['wins'], s['first'], s['holds'], s['hold_figures'], s['oos']
-    g = panel.grid
-    rows = []
-    for w, best, seg in zip(range(first, len(wins)), s['picks'], oos):
-        (r, d), (hr, hd) = (return_pct(seg), drawdown_pct(seg)), hold_figures[w]
-        rows.append(
-            {
-                'start': utc(g[wins[w][0]]),
-                'end': utc(g[wins[w][1]]),
-                'cell': _picked(proc, proc.grid[best], wins[w][0], exposures, fee),
-                'return_pct': r,
-                'drawdown_pct': d,
-                'hold_return_pct': hr,
-                'hold_drawdown_pct': hd,
-                'beats_both': r > hr and d > hd,
-            }
-        )
-    a, b = wins[first][0], wins[-1][1]
-    curve = chain(oos)
-    owned = bought(proc, panel, a, wins[first][2])
-    hold = passive_hold(panel, a, b, owned, fee, 0)
-    rebalanced = hold_chain(panel, s['hold_spans'][first:], fee, 0, holds[first:])
-    btc = panel.names.index(BTC) if BTC in panel.names else None
-    priced_btc = btc is not None and panel.first[btc] <= a and panel.last[btc] == len(g) - 1
-    spot = (
-        np.concatenate([[1.0], panel.close[a + 1 : b + 1, btc] / panel.close[a, btc] * (1 - panel.fees(fee, btc))])
-        if priced_btc
-        else None
-    )
-    years = (g[b] - g[a]) / (YEAR_DAYS * DAY_MS)
-    return {
-        'fee_bps': fee_bps,
-        'charged_fee_bps': _charged(panel, fee_bps),
-        'return_pct': return_pct(curve),
-        'drawdown_pct': drawdown_pct(curve),
-        'hold': {'return_pct': return_pct(hold), 'drawdown_pct': drawdown_pct(hold), 'markets': len(owned)},
-        'rebalanced_hold': {'return_pct': return_pct(rebalanced), 'drawdown_pct': drawdown_pct(rebalanced)},
-        'btc': None if spot is None else {'return_pct': return_pct(spot), 'drawdown_pct': drawdown_pct(spot)},
-        'cash_return_pct': ((1 + CASH_PCT_YEAR / 100) ** years - 1) * 100,
-        'beats_hold': return_pct(curve) > return_pct(hold) and drawdown_pct(curve) > drawdown_pct(hold),
-        'beats_rebalanced_hold': (
-            return_pct(curve) > return_pct(rebalanced) and drawdown_pct(curve) > drawdown_pct(rebalanced)
-        ),
-        # Markets the book may trade that the hold, fixed at the first test bar, never owns.
-        'markets_joined_after_hold': len(set().union(*(set(m) for _, _, m in wins[first:])) - set(owned)),
-        'windows': rows,
-        '_stamps': g[a : b + 1],
-        '_curve': curve,
-        '_hold': hold,
-    }
+    return _walk_figures(proc, panel, fee_bps, exposures, s)
 
 
 def both(proc: Procedure, panel: Panel, *, version: int) -> dict:
     """Fit independently at each cost, with every input used by the complete grid."""
-    if type(version) is not int or version not in (1, 2):
+    masked = version == market.stores.NEW_REPLAY
+    if type(version) is not int or version not in (1, 2, market.stores.NEW_REPLAY) or masked != bool(proc.replay):
         raise ValueError('expected a supported fixed-cost replay')
     if panel.interval != proc.interval or panel.venue not in (HYPERLIQUID, HYPERLIQUID_ALL):
         raise StandardError('expected the registered market clock and venue')
-    if panel.trading is not None or panel.observed is not None or panel.funding_known is not None:
+    if masked and (
+        panel.venue != HYPERLIQUID or any(':' in name for name in panel.names) or np.any(panel.extra_fee_bps)
+        or panel.trading is None or panel.trading.dtype != np.bool_ or panel.trading.shape != panel.close.shape
+        or not np.array_equal(panel.trading, panel.observed) or (panel.trading & ~np.isfinite(panel.close)).any()
+    ):
+        raise StandardError('expected first-party replay 5 prices and execution flags')
+    if panel.funding_known is not None or not masked and (
+        panel.trading is not None or panel.observed is not None or panel.events
+    ):
         raise StandardError('unexpected observation clock')
     if (
         len(panel.grid) < 2
@@ -244,6 +190,9 @@ def through_opening(panel: Panel, end: int) -> Panel:
     funding = prefix(panel.funding)
     funding[-1] = 0
     fees = panel.extra_fee_bps
+    events = {
+        j: panel.events[k] for j, k in enumerate(columns) if k in panel.events and panel.events[k][0] <= panel.grid[end]
+    }
     return Panel(
         [panel.names[j] for j in columns],
         panel.grid[: end + 1],
@@ -258,6 +207,9 @@ def through_opening(panel: Panel, end: int) -> Panel:
         prefix(panel.volume),
         prefix(panel.taker),
         None if panel.classes is None else [panel.classes[j] for j in columns],
+        trading=prefix(panel.trading),
+        observed=prefix(panel.observed),
+        events=events,
     )
 
 
@@ -282,6 +234,8 @@ def _sessions(screen: dict) -> dict[int, float]:
 
 def history(proc: Procedure, panel: Panel, version: int, first: int, *, screen: dict | None = None) -> dict:
     """A fresh calculation on the archive, ending at the opening close of the trial."""
+    if version == market.stores.NEW_REPLAY and screen is not None:
+        raise ValueError('replay 5 history does not support a screen')
     prices = through_opening(panel, first)
     if screen is not None:
         closes = _sessions(screen)
@@ -297,3 +251,78 @@ def history(proc: Procedure, panel: Panel, version: int, first: int, *, screen: 
         result['levels'] = numbers.pop('levels')
         result['screen'] = numbers
     return result
+
+
+def _picked(proc: Procedure, params: dict, i0: int, memo: dict, fee: float) -> dict:
+    """The cell ``proc`` traded from boundary ``i0`` in the walk-forward: ``params``, and for a portfolio each
+    sleeve's pick there under ``sleeves``, the cell ``Procedure.pinned`` takes."""
+    return {**params, 'sleeves': memo['picks', fee][i0]} if proc.sleeves else dict(params)
+
+
+def _charged(panel: Panel, fee_bps: float, costs: int = 0) -> float | dict:
+    """What a side costs at ``fee_bps`` under the schedule ``costs``, in a book started at the panel's last close: one
+    number, or the number of markets charged each where they differ."""
+    extra = (panel.extra_fee_bps if not costs or panel.dated_fees is None else
+             panel.dated_fees.at(panel.grid[-1]).round(6))
+    charged = fee_bps + np.broadcast_to(np.asarray(extra, float), (len(panel.names),))
+    values = sorted(set(charged.tolist()))
+    return values[0] if len(values) == 1 else {f'{v:g}': int((charged == v).sum()) for v in values}
+
+
+def _priced_book(proc, params, panel, a, b, members, fee, memo):
+    """A fitted return or a transfer into a fresh book needs an executable end for the positions held.
+    An unrelated missing quote is harmless. No failed cell can silently leave the comparison.
+    """
+    held = None
+    if panel.trading is not None and not panel.observed[b, members].all():
+        held = np.zeros((b - a + 1, len(members)))
+    curve = window_book(proc, params, panel, a, b, members, fee, memo, held)
+    if held is not None and curve[-1] > 0:
+        panel.require_resize(b, members[held[-1] != 0])
+    return curve
+
+
+def _walk_figures(proc: Procedure, panel: Panel, fee_bps: float, exposures: dict, s: dict) -> dict:
+    """Compare the selected windows and the same holdings at the same cost."""
+    fee = fee_bps / 10_000
+    wins, first, holds, hold_figures, oos = s['wins'], s['first'], s['holds'], s['hold_figures'], s['oos']
+    g = panel.grid
+    rows = []
+    for w, best, seg in zip(range(first, len(wins)), s['picks'], oos):
+        (r, d), (hr, hd) = (return_pct(seg), drawdown_pct(seg)), hold_figures[w]
+        missing = [panel.names[j] for j in panel.unpriced(*s['hold_spans'][w])]
+        rows.append({'start': utc(g[wins[w][0]]), 'end': utc(g[wins[w][1]]),
+                     'cell': _picked(proc, proc.grid[best], wins[w][0], exposures, fee),
+                     'return_pct': r, 'drawdown_pct': d, 'hold_return_pct': hr, 'hold_drawdown_pct': hd,
+                     'beats_both': not missing and r > hr and d > hd,
+                     **({'unresolved_marks': missing} if missing else {})})
+    a, b = wins[first][0], wins[-1][1]
+    curve = chain(oos)
+    owned = bought(proc, panel, a, wins[first][2])
+    hold = passive_hold(panel, a, b, owned, fee, proc.costs)
+    missing = [panel.names[j] for j in panel.unpriced(a, b, owned)]
+    pending = []
+    rebalanced = hold_chain(panel, s['hold_spans'][first:], fee, proc.costs, holds[first:], unresolved=pending)
+    btc = panel.names.index(BTC) if BTC in panel.names else None
+    priced_btc = btc is not None and panel.first[btc] <= a and panel.last[btc] == len(g) - 1
+    if priced_btc and panel.observed is not None:
+        priced_btc = panel.observed[a:b + 1, btc].all()
+    if priced_btc and panel.trading is not None:
+        priced_btc = panel.trading[a:b + 1, btc].all()
+    spot = (np.concatenate([[1.0], panel.close[a + 1:b + 1, btc] / panel.close[a, btc]
+                            * (1 - panel.fees(fee, btc, proc.costs, a))]) if priced_btc else None)
+    years = (g[b] - g[a]) / (YEAR_DAYS * DAY_MS)
+    return {'fee_bps': fee_bps, 'charged_fee_bps': _charged(panel, fee_bps, proc.costs),
+            'return_pct': return_pct(curve), 'drawdown_pct': drawdown_pct(curve),
+            'hold': {'return_pct': return_pct(hold), 'drawdown_pct': drawdown_pct(hold),
+                     'markets': len(owned), **({'unresolved_marks': missing} if missing else {})},
+            'rebalanced_hold': {'return_pct': return_pct(rebalanced), 'drawdown_pct': drawdown_pct(rebalanced),
+                                **({'unresolved_marks': pending} if pending else {})},
+            'btc': None if spot is None else {'return_pct': return_pct(spot), 'drawdown_pct': drawdown_pct(spot)},
+            'cash_return_pct': ((1 + CASH_PCT_YEAR / 100) ** years - 1) * 100,
+            'beats_hold': not missing and return_pct(curve) > return_pct(hold) and drawdown_pct(curve) > drawdown_pct(hold),
+            'beats_rebalanced_hold': (not pending and return_pct(curve) > return_pct(rebalanced)
+                                      and drawdown_pct(curve) > drawdown_pct(rebalanced)),
+            # Markets the book may trade that the hold, fixed at the first test bar, never owns.
+            'markets_joined_after_hold': len(set().union(*(set(m) for _, _, m in wins[first:])) - set(owned)),
+            'windows': rows, '_stamps': g[a:b + 1], '_curve': curve, '_hold': hold}

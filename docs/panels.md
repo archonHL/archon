@@ -35,8 +35,8 @@ settlements. These counts include any history outside the trial.
 
 The command checks the market data against the two fingerprints. It also checks the replay rule
 when the original lines are present. With both lines and the registered settings, `--procedure`
-can also check the rule 5 strategies described below. The `--history`, `--screen` and `--book`
-options require rule 1 or 2.
+can check the rule 5 strategies described below. Use `--history` to test the same settings on earlier
+prices. The `--screen` and `--book` options require rule 1 or 2.
 
 ## Check the two record lines
 
@@ -122,6 +122,11 @@ archon-judge panel timeline prices.zip --history
 The calculation ends at the opening close. It leaves out later markets, the funding owed after that
 close and every return earned during the trial. `history.through_utc` gives the cutoff and
 `history.markets` counts markets with a price by then.
+
+For rule 5, the calculation keeps the trading flags and cash settlements through that close.
+Every setting needs a price for positions it must transfer or value at a period’s end. If a
+comparison still holds a market without a price, `unresolved_marks` lists it and the strategy
+gets no win against that comparison. A missing Bitcoin quote leaves the spot comparison blank.
 
 At the first close on or after each January and July boundary, the test chooses settings using the
 [earlier periods](standard.md). It then measures the next period with those settings. A change incurs

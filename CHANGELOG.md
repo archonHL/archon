@@ -1,5 +1,11 @@
 # What's new
 
+## 3.16.0 · Test rule 5 settings on earlier prices
+
+[Fit the registered settings](docs/panels.md#test-the-settings-on-earlier-prices) at both costs
+through the opening close. The calculation keeps missing prices and cash settlements in their
+original order. It stops if a position needs to change hands without a price.
+
 ## 3.15.0 · Replay a trial across missing prices and cash settlements
 
 [Replay the registered strategy](docs/panels.md#check-which-strategy-ran) on a rule 5 archive.
