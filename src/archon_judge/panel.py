@@ -13,6 +13,8 @@ from pathlib import Path
 
 from . import book, record, windows
 
+MASK = b'archon-panel-v5\0'
+
 
 def _trial(timeline):
     rows = timeline['records']
@@ -59,8 +61,7 @@ def _clock(data, at, header, version):
     """The mask and payouts follow the entire grid, which may extend past the scored span."""
     venue, interval, names = header
     width = len(names)
-    marker = b'archon-panel-v5\0'
-    split = data.rfind(marker, at)
+    split = data.rfind(MASK, at)
     if version is not None and (version == windows.NEW_REPLAY) != (split >= 0):
         raise ValueError('the market format differs from the original replay')
     rows, left = divmod((split if split >= 0 else len(data)) - at, 8 * (1 + 2 * width))
@@ -70,11 +71,11 @@ def _clock(data, at, header, version):
     if any(a >= b for a, b in zip(times, times[1:])):
         raise ValueError('market closes must be in time order')
     if split < 0:
-        return times, {}
+        return times, {}, None
     bar = windows.width_ms(interval)
     if venue not in (record.HYPERLIQUID, record.HYPERLIQUID_ALL) or any(t % bar for t in times):
         raise ValueError('unsupported venue or market clock')
-    mask = split + len(marker)
+    mask = split + len(MASK)
     end = mask + rows * width
     tradable = data.count(b'\1', mask, end)
     if tradable + data.count(b'\0', mask, end) != rows * width:
@@ -83,7 +84,7 @@ def _clock(data, at, header, version):
     tail = data[end:].decode('ascii')
     columns = {name: j for j, name in enumerate(names)}
     decoder = json.JSONDecoder()
-    previous, offset, payouts = -1, 0, 0
+    previous, offset, payouts = -1, 0, {}
     while offset < len(tail):
         event, stop = decoder.raw_decode(tail, offset)
         if not isinstance(event, list) or len(event) != 3 or json.dumps(event) != tail[offset:stop]:
@@ -96,9 +97,11 @@ def _clock(data, at, header, version):
         cell = bisect_left(times, stamp) * width + column
         if data[mask + cell] or struct.unpack_from('<d', data, at + 8 * (rows + cell))[0] != price:
             raise ValueError('a payout needs a non-trading close at its paid price')
-        previous, offset, payouts = column, stop, payouts + 1
-    return times, {'market_format': 'archon-panel-v5', 'payouts': payouts,
-                   'trading_mask': {'rows': rows, 'columns': width, 'tradable': tradable}}
+        payouts[column] = stamp, price
+        previous, offset = column, stop
+    summary = {'market_format': 'archon-panel-v5', 'payouts': len(payouts),
+               'trading_mask': {'rows': rows, 'columns': width, 'tradable': tradable}}
+    return times, summary, (memoryview(data)[mask:end], payouts)
 
 
 def _inputs(data, count):
@@ -148,7 +151,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
             raise ValueError('invalid market order')
         width = len(names)
         version = windows.bound(opened) if 'line' in closed or 'replay_version' in opened else None
-        times, evidence = _clock(data, at, header, version)
+        times, evidence, execution = _clock(data, at, header, version)
         if evidence and version is not None and venue != opened['venue']:
             raise ValueError('the market venue differs from the original opening')
         count = len(times)
@@ -164,8 +167,8 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
               'bars': last - first, 'record_lines': 2 if 'line' in closed else 0,
               'procedure_verified': 'procedure' in timeline, **evidence}
     history = history or screen is not None
-    if evidence and (targets is not None or procedure or history):
-        raise ValueError('replay 5 supports market verification only')
+    if evidence and (targets is not None or history):
+        raise ValueError('replay 5 supports only the registered procedure')
     if procedure or history:
         if len(timeline['records']) != 2 or not result['record_lines'] or not result['procedure_verified']:
             raise ValueError('replay needs both original lines and the published strategy')
@@ -176,7 +179,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
                 raise ValueError('install the replay extra to run a strategy') from exc
             raise
         proc, prices, version, hashes = market.registered(
-            opened, paper, timeline['procedure'], header, data, at, count, fields)
+            opened, paper, timeline['procedure'], header, data, at, count, fields, execution)
         if procedure:
             result['replay'] = market.recompute(opened, paper, proc, prices, version, hashes)
         if history:

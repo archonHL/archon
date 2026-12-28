@@ -128,9 +128,18 @@ class Procedure:
 
     def __post_init__(self):
         if self.store not in ('', record.HYPERLIQUID) or any(
-            type(v) is not int or v != 0 for v in (self.tranches, self.costs, self.replay)
+            type(v) is not int or v != 0 for v in (self.tranches, self.costs)
         ):
-            raise ProcedureError('only the original market-only registration is supported')
+            raise ProcedureError('unsupported market or cost model')
+        if type(self.replay) is not int or self.replay not in (0, stores.NEW_REPLAY) or any(
+            child.replay for _, child in self.sleeves
+        ):
+            raise ProcedureError('unsupported replay or nested market clock')
+        if self.replay and (
+            self.family not in ('hold', 'breakout') or self.construction != {'kind': 'equal'} or self.sides != 'long'
+            or self.markets or self.gates or self.classes or self.sleeves or self.lag or self.liquid or self.shorts
+        ):
+            raise ProcedureError('replay 5 needs a plain long equal hold or breakout')
         if self.family not in FAMILIES:
             raise ProcedureError(f'unknown family {self.family!r}')
         if self.metric not in METRICS or self.sides not in SIDES:

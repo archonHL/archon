@@ -1,5 +1,12 @@
 # What's new
 
+## 3.15.0 · Replay a trial across missing prices and cash settlements
+
+[Replay the registered strategy](docs/panels.md#check-which-strategy-ran) on a rule 5 archive.
+For a long, equal-weight hold or breakout on first-party Hyperliquid markets, the reader now checks
+the original result and calculates it again at the higher cost. A missing price can prevent a sale.
+A forced payout leaves cash in the comparison even if the market reopens.
+
 ## 3.14.0 · Check which markets could trade
 
 [Check a closed trial](docs/panels.md#check-when-a-market-could-trade) under replay rule 5.

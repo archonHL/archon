@@ -14,7 +14,9 @@ def test_masked_market_payouts_follow_column_order_and_the_first_close_after_pay
     mask = bytes([1, 0, 0, 1])
     a, b = b'["A", 1, 3.0]', b'["B", 0, 2]'
     complete = marked + mask + a + b
-    assert panel._clock(complete, 0, header, 5) == ((0, HOUR), {
+    times, summary, execution = panel._clock(complete, 0, header, 5)
+    assert execution == (mask, {0: (1, 3.0), 1: (0, 2)})
+    assert (times, summary) == ((0, HOUR), {
         'market_format': 'archon-panel-v5', 'payouts': 2, 'trading_mask': {'rows': 2, 'columns': 2, 'tradable': 2},
     })
     assert panel._clock(marked + mask, 0, header, None)[1]['payouts'] == 0

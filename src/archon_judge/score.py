@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import statistics as st
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from statistics import NormalDist
 from typing import TYPE_CHECKING, Iterator, Sequence
@@ -121,6 +122,188 @@ def _alpha_regression(y: np.ndarray, F: np.ndarray) -> dict:
     t = float(coef[0] / se) if se > 0 else 0.0
     return {'p': 1 - NORMAL.cdf(t), 'alpha': float(coef[0]), 'betas': [float(b) for b in coef[1:]], 't': t,
             'lags': lags}
+
+
+@dataclass
+class _Incoming:
+    """Marked inventory before a close's trades. Store only the columns the trade changed.
+
+    If one component liquidates, a gate needs the other components' actual balances at the same
+    close. Their sizing, fees and funding cannot be inferred from yesterday's net exposure.
+    """
+    changes: dict[int, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
+    losses: set[int] = field(default_factory=set)
+
+    def record(self, row: int, before: np.ndarray, after: np.ndarray) -> None:
+        if row and (cols := np.flatnonzero(before != after)).size:
+            self.changes[row] = cols, before[cols]
+
+    def at(self, row: int, after: np.ndarray) -> np.ndarray:
+        if row not in self.changes:
+            return after
+        cols, values = self.changes[row]
+        before = after.copy()
+        before[cols] = values
+        return before
+
+
+def equal_inputs(panel: Panel, X: np.ndarray | None, i0: int, i1: int, members: np.ndarray) -> tuple:
+    """The executable path, prices and costs shared by the equal book and its trade breakdown.
+    A passive holding (X=None) never spends a payout. End marks can differ from new entry prices.
+    """
+    P, F = panel.close[i0:i1 + 1, members], panel.funding[i0:i1, members]
+    P = P[np.maximum.accumulate(np.where(np.isnan(P), 0, np.arange(len(P))[:, None]), axis=0), np.arange(P.shape[1])]
+    end_marks = P[1:]
+    # Match the column order of X[:, members]. A different summation order changes issued curve hashes.
+    xs = np.ones((i1 - i0 + 1, len(members)), order='F') if X is None else X[:, members]
+    paid = None
+    if panel.observed is not None:
+        live = panel.observed[i0:i1 + 1, members]
+        if panel.payouts:
+            paid = panel.paid_at[members] - i0
+            cols = np.flatnonzero((paid >= 0) & (paid < len(xs)))
+            if X is None:
+                for k in cols:
+                    if paid[k] > 0:
+                        xs[paid[k]:, k] = 0.
+            # Clear yesterday's holding even if trading never resumes. A fresh print can start a new one.
+            closed = cols[~live[paid[cols], cols]]
+            reopened = cols[(paid[cols] > 0) & live[paid[cols], cols]]
+            if len(reopened):
+                end_marks = end_marks.copy()
+                for k in reopened:
+                    end_marks[paid[k] - 1, k] = panel.payouts[i0 + paid[k]][members[k]]
+            live[paid[closed], closed] = True
+            xs[paid[closed], closed] = 0.
+        rows = np.maximum.accumulate(np.where(live, np.arange(len(xs))[:, None] + 1, 0), axis=0)
+        xs = np.take_along_axis(np.vstack([np.zeros((1, len(members))), xs]), rows, axis=0)
+        if panel.strict:
+            for r, x in enumerate(xs[:-1]):
+                panel.require_valued(i0 + r, members[x != 0])
+    return P, F, xs, paid, end_marks
+
+
+def _sleeve_values(P: np.ndarray, F: np.ndarray, x: np.ndarray, fee, settled: np.ndarray | None = None,
+                   end_marks: np.ndarray | None = None) -> np.ndarray:
+    """Each sleeve's value from 1 at the window's first close, for ``equal_book``: ``x`` is the exposure traded from
+    every close but the last, ``P`` the closes, ``F`` the funding between them and ``fee`` each sleeve's charge."""
+    if end_marks is None:
+        end_marks = P[1:]
+    ret = end_marks / P[:-1] - 1
+    prev = np.vstack([np.zeros((1, x.shape[1])), x[:-1]])
+    if settled is not None:
+        cols = np.flatnonzero((settled >= 0) & (settled < len(x)))
+        prev[settled[cols], cols] = 0.
+    step, traded = 1 + x * ret - x * F, np.abs(x - prev)
+    if (x < 0).any():
+        entry = np.maximum.accumulate(np.where(x != prev, np.arange(len(x))[:, None], 0), axis=0)
+        pe = np.take_along_axis(P, entry, axis=0)
+        paid = np.vstack([np.zeros((1, x.shape[1])), np.cumsum(P[:-1] * F, axis=0)])  # per unit held from i0
+        pe_paid = np.take_along_axis(paid, entry, axis=0)
+
+        def short(P_t, paid_t):  # a short sleeve's value over its value at entry
+            return 1 - x * (1 - P_t / pe + (paid_t - pe_paid) / pe)
+        now, then = short(P[:-1], paid[:-1]), short(end_marks, paid[1:])
+        with np.errstate(invalid='ignore', divide='ignore'):
+            step = np.where(x < 0, np.where(now > 0, np.maximum(then, 0.0) / now, 0.0), step)
+            # A short closed at boundary t: its notional there over the sleeve's value there.
+            back = np.vstack([np.zeros((1, x.shape[1])),
+                              np.where(then[:-1] > 0, -x[:-1] * P[1:-1] / pe[:-1] / then[:-1], 0.0)])
+        traded = np.where((prev < 0) & (x != prev), back + np.abs(x), traded)
+    growth = np.maximum((1 - fee * traded) * step, 0.0)
+    return np.vstack([np.ones((1, x.shape[1])), np.cumprod(growth, axis=0)])
+
+
+def equal_book(panel: Panel, X: np.ndarray | None, i0: int, i1: int, members: np.ndarray, fee: float,
+            held: np.ndarray | None = None, cap: float = 0.0, *, costs: int | None = None,
+            incoming: _Incoming | None = None) -> np.ndarray:
+    """1/N of equity per member, each its own sleeve: a fee on every change of exposure, funding on what is held.
+
+    ``X`` holds the exposure from each boundary i0..i1. The sleeves are never rebalanced inside
+    the window. A long compounds with the market. A short of exposure ``a`` sells a fixed
+    quantity at its entry close ``e`` and holds it: its sleeve is worth
+    ``1 + a * (1 - P[t] / P[e] + funding received / P[e])`` times its value at entry, and is
+    wiped out where that reaches zero (a rise of ``1/a`` from entry): 1x isolated margin. A
+    position is sized again only when its exposure changes, which is where the fee is charged:
+    on the notional opened, and on the notional closed, which for a short is what buying its
+    quantity back costs. ``held`` weighs each sleeve at its value before that boundary's fee.
+
+    ``cap`` (a two-sided procedure's ``cap_pct`` over 100) opens no short above that share of the
+    book. A sleeve's value drifts from 1/N of the book, so the cap is applied where a short opens:
+    its run is scaled so its weight there is the cap. The scale moves only its own sleeve, and
+    only from that close on, so one pass in time order settles every run.
+    """
+    if not len(members):
+        return np.ones(i1 - i0 + 1)
+    P, F, xs, paid, end_marks = equal_inputs(panel, X, i0, i1, members)
+    fees = panel.fees(fee, members, costs, i0)
+    values = _sleeve_values(P, F, xs[:-1], fees, paid, end_marks)
+    # REPLAY_VERSION leaves a short uncapped at the last close it is given, when it is the book's first.
+    if cap and ((xs[:-1] if panel.trading is None else xs) < 0).any():
+        for t, k in np.argwhere(xs < 0):
+            total = values[t].sum()
+            if t and xs[t, k] == xs[t - 1, k] and (paid is None or t != paid[k]):
+                continue
+            if total <= 0 or xs[t, k] * values[t, k] / total >= -cap * (1 + 1e-12):
+                continue
+            end = t + 1 + int(np.argmax(np.append(xs[t + 1:, k] != xs[t, k], True)))
+            if paid is not None and t < paid[k] < end:
+                end = paid[k]
+            xs[t:end, k] *= cap / -(xs[t, k] * values[t, k] / total)
+            values[:, k] = _sleeve_values(P[:, [k]], F[:, [k]], xs[:-1, [k]],
+                                          fees if np.ndim(fees) == 0 else fees[[k]], None if paid is None else paid[[k]],
+                                          end_marks[:, [k]])[:, 0]
+    if held is not None:
+        notional = xs * values
+        if paid is not None:
+            cols = np.flatnonzero((paid > 0) & (paid < len(xs)))
+        if (xs < 0).any():  # a short's quantity is fixed at entry, so its notional moves with the price
+            changed = xs != np.vstack([np.zeros((1, len(members))), xs[:-1]])
+            if paid is not None:
+                changed[paid[cols], cols] = True
+            at = np.maximum.accumulate(np.where(changed, np.arange(len(xs))[:, None], 0), axis=0)
+            notional = np.where(xs < 0, xs * np.take_along_axis(values, at, axis=0) * P
+                                / np.take_along_axis(P, at, axis=0), notional)
+        total = values.sum(axis=1, keepdims=True)
+        held[:] = np.divide(np.where(values > 0, notional, 0.0), total, out=np.zeros_like(notional), where=total > 0)
+        if incoming is not None:
+            incoming.losses.update(np.flatnonzero(((values[:-1] > 0) & (values[1:] == 0)).any(axis=1)) + 1)
+            moves = (xs[1:] != xs[:-1]).any(axis=1)
+            if paid is not None:
+                moves[paid[cols] - 1] = True
+            r = np.flatnonzero(moves & (total[1:, 0] > 0)) + 1
+            # A surviving long follows its sleeve. A short keeps its entry quantity.
+            before = np.where(xs[r - 1] < 0, notional[r - 1] * P[r] / P[r - 1], xs[r - 1] * values[r])
+            if paid is not None:
+                before[paid[None, :] == r[:, None]] = 0
+            for row, weights in zip(r.tolist(), np.where(values[r] > 0, before, 0.) / total[r]):
+                incoming.record(row, weights, held[row])
+    return values.mean(axis=1)
+
+
+def passive_hold(panel: Panel, a: int, b: int, owned: np.ndarray, fee: float, costs: int) -> np.ndarray:
+    """Buy once. A market paid out during the holding period leaves its proceeds in cash."""
+    return equal_book(panel, None, a, b, owned, fee, costs=costs)
+
+
+def hold_chain(panel: Panel, spans: list, fee: float, costs: int, curves: list | None = None,
+               *, unresolved: list | None = None) -> np.ndarray:
+    """A passive control can wait for the next scheduled rebalance. It cannot sell a missing market.
+
+    Span entries are (first row, last row, markets bought). Only merge spans where the prior hold
+    cannot be sold at the boundary. Reuse the individual curves wherever they are still valid.
+    """
+    periods = []
+    for i, (a, b, owned) in enumerate(spans):
+        if periods and panel.trading is not None and len(panel.unpriced(periods[-1][0], a, periods[-1][2])):
+            start, _, kept, _ = periods[-1]
+            periods[-1] = start, b, kept, None
+        else:
+            periods.append((a, b, owned, None if curves is None else curves[i]))
+    if unresolved is not None and periods:
+        unresolved.extend(panel.names[j] for j in panel.unpriced(*periods[-1][:3]))
+    return chain([curve if curve is not None else passive_hold(panel, a, b, owned, fee, costs)
+                  for a, b, owned, curve in periods])
 
 
 def benchmark_steps(btc: np.ndarray, spx: np.ndarray) -> dict[str, np.ndarray]:

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import cached_property
 from datetime import datetime, timezone
 from typing import Sequence
 
@@ -17,6 +18,7 @@ from . import windows as stores
 from ._prices import (
     BTC,
     StandardError,
+    _at_close,
     _bars,
     _book_vol,
     _breadth_scale,
@@ -51,7 +53,8 @@ from .definition import (
     SCALE_MOST,
     Procedure,
 )
-from .score import chain, daily_log, drawdown_pct, return_pct, utc
+from .panel import MASK
+from .score import chain, daily_log, drawdown_pct, equal_book, hold_chain, return_pct, utc
 from .standard import (
     FEE_BPS,
     FIT_DAYS,
@@ -78,10 +81,48 @@ class Panel:
     taker: np.ndarray | None = None
     classes: list | None = None
 
-    # The shared row slicer checks for optional observation clocks.
-    observed = trading = funding_known = None
+    trading: np.ndarray | None = None
+    observed: np.ndarray | None = None
+    events: dict[int, tuple[int, float]] = field(default_factory=dict)
+    funding_known = None
+    strict = False
 
-    def fees(self, fee: float, cols):
+    @cached_property
+    def paid_at(self) -> np.ndarray:
+        at = np.full(len(self.names), -1, int)
+        for j, (stamp, _) in self.events.items():
+            if self.grid[0] - stores.width_ms(self.interval) < stamp <= self.grid[-1]:
+                at[j] = self.grid.searchsorted(stamp)
+        return at
+
+    @cached_property
+    def payouts(self) -> dict[int, np.ndarray]:
+        prices = {}
+        for j in np.flatnonzero(self.paid_at >= 0):
+            t = int(self.paid_at[j])
+            if t not in prices:
+                prices[t] = np.zeros(len(self.names))
+            prices[t][j] = self.events[j][1]
+        return prices
+
+    def unpriced(self, a: int, b: int, bought: np.ndarray) -> np.ndarray:
+        """Which names in an equal hold still need a price at b. A payout after entry leaves cash."""
+        if self.trading is None:
+            return np.empty(0, dtype=int)
+        at = self.paid_at[bought]
+        return bought[~self.trading[b, bought] & ~((a < at) & (at <= b))]
+
+    def require_resize(self, t: int, columns: np.ndarray) -> None:
+        """A simultaneous transfer cannot close or move inventory that has no executable mark."""
+        if self.observed is not None:
+            missing = columns[~self.observed[t, columns]]
+            if len(missing):
+                raise StandardError(f'{self.names[int(missing[0])]} cannot be resized at {utc(self.grid[t])}; '
+                                    'unresolved valuation without an executable close')
+
+    def fees(self, fee: float, cols, costs=None, row=None):
+        if costs:
+            raise StandardError('only fixed charges are supported')
         extra = self.extra_fee_bps
         if np.ndim(extra) == 0:
             return fee + extra / 10_000
@@ -95,6 +136,11 @@ class Panel:
         yield json.dumps([self.venue, self.interval, self.names]).encode()
         for a in (self.grid, self.close, self.funding):
             yield _byte_view(np.ascontiguousarray(a))
+        if self.trading is not None:
+            yield MASK
+            yield _byte_view(np.ascontiguousarray(self.trading))
+            for j in np.flatnonzero(self.paid_at >= 0):
+                yield json.dumps([self.names[j], *self.events[j]]).encode()
 
     def inputs_digest(self, fields: Sequence[str]) -> str:
         """The extra inputs declared by Procedure.panel_inputs, in market order on this panel.
@@ -478,10 +524,6 @@ def _trading(panel: Panel, members: np.ndarray, t, *, at_close: bool = False) ->
     return panel.last[members] >= np.minimum(t + 1, len(panel.grid) - 1)
 
 
-def _at_close(panel: Panel, members: np.ndarray, t) -> np.ndarray:
-    return panel.last[members] >= t
-
-
 def xs_exposure(
     proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, members: np.ndarray, head: np.ndarray | None = None
 ) -> np.ndarray:
@@ -585,83 +627,6 @@ def breadth(panel: Panel, bars: int, allowed: np.ndarray, lo: int = 0) -> np.nda
     count = ready.sum(axis=1)
     with np.errstate(invalid='ignore', divide='ignore'):
         return np.where(count > 0, (ready & (c > sma)).sum(axis=1) / count, np.nan)
-
-
-def equal_inputs(panel: Panel, X: np.ndarray | None, i0: int, i1: int, members: np.ndarray) -> tuple:
-    P, F = (panel.close[i0 : i1 + 1, members], panel.funding[i0:i1, members])
-    P = P[np.maximum.accumulate(np.where(np.isnan(P), 0, np.arange(len(P))[:, None]), axis=0), np.arange(P.shape[1])]
-    xs = np.ones((i1 - i0 + 1, len(members)), order='F') if X is None else X[:, members]
-    return P, F, xs
-
-
-def passive_hold(panel: Panel, a: int, b: int, owned: np.ndarray, fee: float) -> np.ndarray:
-    """Buy once. A market paid out during the holding period leaves its proceeds in cash."""
-    return equal_book(panel, None, a, b, owned, fee)
-
-
-def equal_book(
-    panel: Panel,
-    X: np.ndarray | None,
-    i0: int,
-    i1: int,
-    members: np.ndarray,
-    fee: float,
-    held: np.ndarray | None = None,
-    cap: float = 0.0,
-) -> np.ndarray:
-    if not len(members):
-        return np.ones(i1 - i0 + 1)
-    P, F, xs = equal_inputs(panel, X, i0, i1, members)
-    fees = panel.fees(fee, members)
-    values = _sleeve_values(P, F, xs[:-1], fees)
-    if cap and (xs[:-1] < 0).any():
-        for t, k in np.argwhere(xs < 0):
-            total = values[t].sum()
-            if t and xs[t, k] == xs[t - 1, k]:
-                continue
-            if total <= 0 or xs[t, k] * values[t, k] / total >= -cap * (1 + 1e-12):
-                continue
-            end = t + 1 + int(np.argmax(np.append(xs[t + 1 :, k] != xs[t, k], True)))
-            xs[t:end, k] *= cap / -(xs[t, k] * values[t, k] / total)
-            values[:, k] = _sleeve_values(
-                P[:, [k]], F[:, [k]], xs[:-1, [k]], fees if np.ndim(fees) == 0 else fees[[k]]
-            )[:, 0]
-    if held is not None:
-        notional = xs * values
-        if (xs < 0).any():
-            changed = xs != np.vstack([np.zeros((1, len(members))), xs[:-1]])
-            at = np.maximum.accumulate(np.where(changed, np.arange(len(xs))[:, None], 0), axis=0)
-            notional = np.where(
-                xs < 0, xs * np.take_along_axis(values, at, axis=0) * P / np.take_along_axis(P, at, axis=0), notional
-            )
-        total = values.sum(axis=1, keepdims=True)
-        held[:] = np.divide(np.where(values > 0, notional, 0.0), total, out=np.zeros_like(notional), where=total > 0)
-    return values.mean(axis=1)
-
-
-def _sleeve_values(P: np.ndarray, F: np.ndarray, x: np.ndarray, fee) -> np.ndarray:
-    end_marks = P[1:]
-    ret = end_marks / P[:-1] - 1
-    prev = np.vstack([np.zeros((1, x.shape[1])), x[:-1]])
-    step, traded = (1 + x * ret - x * F, np.abs(x - prev))
-    if (x < 0).any():
-        entry = np.maximum.accumulate(np.where(x != prev, np.arange(len(x))[:, None], 0), axis=0)
-        pe = np.take_along_axis(P, entry, axis=0)
-        paid = np.vstack([np.zeros((1, x.shape[1])), np.cumsum(P[:-1] * F, axis=0)])
-        pe_paid = np.take_along_axis(paid, entry, axis=0)
-
-        def short(P_t, paid_t):
-            return 1 - x * (1 - P_t / pe + (paid_t - pe_paid) / pe)
-
-        now, then = (short(P[:-1], paid[:-1]), short(end_marks, paid[1:]))
-        with np.errstate(invalid='ignore', divide='ignore'):
-            step = np.where(x < 0, np.where(now > 0, np.maximum(then, 0.0) / now, 0.0), step)
-            back = np.vstack(
-                [np.zeros((1, x.shape[1])), np.where(then[:-1] > 0, -x[:-1] * P[1:-1] / pe[:-1] / then[:-1], 0.0)]
-            )
-        traded = np.where((prev < 0) & (x != prev), back + np.abs(x), traded)
-    growth = np.maximum((1 - fee * traded) * step, 0.0)
-    return np.vstack([np.ones((1, x.shape[1])), np.cumprod(growth, axis=0)])
 
 
 def _live(panel: Panel, members: np.ndarray, i0: int, i1: int) -> np.ndarray:
@@ -1025,15 +990,6 @@ def bought(proc: Procedure, panel: Panel, i0: int, members: np.ndarray) -> np.nd
     return owned
 
 
-def hold_chain(panel: Panel, spans: list, fee: float, curves: list | None = None) -> np.ndarray:
-    periods = []
-    for i, (a, b, owned) in enumerate(spans):
-        periods.append((a, b, owned, None if curves is None else curves[i]))
-    return chain(
-        [curve if curve is not None else passive_hold(panel, a, b, owned, fee) for a, b, owned, curve in periods]
-    )
-
-
 RULES = {'burst': burst_exposure, 'revert': revert_exposure}
 
 
@@ -1051,8 +1007,10 @@ class Book:
 
 
 def book(proc, cell, panel, start_ms, end_ms, *, version, fee_bps=None):
-    if version not in (1, 2) or type(version) is not int:
-        raise ValueError('unsupported historical replay')
+    masked = version == stores.NEW_REPLAY
+    if (type(version) is not int or version not in (1, 2, stores.NEW_REPLAY)
+            or masked != bool(proc.replay) or masked != (panel.trading is not None)):
+        raise ValueError('unsupported replay or market clock')
     memo = {'replay_version': version}
     fee = (FEE_BPS if fee_bps is None else fee_bps) / 10_000
     one = proc.pinned(cell)
@@ -1061,14 +1019,16 @@ def book(proc, cell, panel, start_ms, end_ms, *, version, fee_bps=None):
     i1 = len(g) - 1 if end_ms is None else int(np.searchsorted(g, end_ms, 'right')) - 1
     if i1 < i0:
         raise ValueError(f'the store holds no bar from {utc(start_ms)}' + (f' to {utc(end_ms)}' if end_ms else ''))
-    if version == 2:
+    if version == 1:
+        own = members = members_at(one, panel, i0)
+        held = np.zeros((i1 - i0 + 1, len(own)))
+        curve = window_book(one, one.grid[0], panel, i0, i1, own, fee, memo, held)
+        holds = [(i0, i1, bought(one, panel, i0, own))]
+    else:
         members, curve, held, holds = continued(one, panel, i0, i1, fee, memo)
-        return Book(i0, i1, members, curve, hold_chain(panel, holds, fee), held)
-    own = members = members_at(one, panel, i0)
-    held = np.zeros((i1 - i0 + 1, len(own)))
-    curve = window_book(one, one.grid[0], panel, i0, i1, own, fee, memo, held)
-    holds = [(i0, i1, bought(one, panel, i0, own))]
-    return Book(i0, i1, members, curve, hold_chain(panel, holds, fee), held)
+        if masked and curve[-1] > 0:
+            panel.require_resize(i1, members[held[-1] != 0])
+    return Book(i0, i1, members, curve, hold_chain(panel, holds, fee, one.costs), held)
 
 
 def replayed_from(panel: Panel, i0: int) -> int:
@@ -1267,7 +1227,9 @@ def _history(proc: Procedure, sleeve: Procedure, panel: Panel, i0: int) -> list[
 
 
 def _spans(one, panel, i0, i1):
-    wins = [(w0, w1) for w0, w1, _ in _halves(one, panel) if w0 < i1 or w0 == i0]
+    live = panel.trading is not None
+    spans = _halves(one, panel, include_entry=live)
+    wins = [(w0, w1) for w0, w1, _ in spans if w0 < i1 or w0 == i0 or (live and w0 == i1)]
     first = max((k for k, (w0, _) in enumerate(wins) if w0 <= i0), default=None)
     if first is None:
         return [(i0, wins[0][0] if wins else i1)] + [(w0, min(w1, i1)) for w0, w1 in wins]
@@ -1304,22 +1266,31 @@ def continued(one, panel, i0, i1, fee, memo):
     held, segs, holds = np.zeros((i1 - b0 + 1, len(cols))), [], []
     memo.setdefault('paths', {})
     for (w0, w1), mem in zip(spans, admitted):
-        sub = memo
-        if one.sleeves:
-            sub = dict(memo)
-            sub['parts', fee] = {n: {w0: p} for n, p in _started(one, panel, w0, w1, fee, sub).items()}
-        h = np.zeros((w1 - w0 + 1, len(mem)))
-        segs.append(window_book(one, one.grid[0], panel, w0, w1, mem, fee, sub, h))
-        held[w0 - b0 :] = 0.0
-        held[w0 - b0 : w1 - b0 + 1, [at[int(j)] for j in mem]] = h
+        if panel.trading is not None and segs and segs[-1][-1] == 0:
+            segs.append(np.zeros(w1 - w0 + 1))
+        else:
+            sub = memo
+            if one.sleeves:
+                sub = dict(memo)
+                sub['parts', fee] = {n: {w0: p} for n, p in _started(one, panel, w0, w1, fee, sub).items()}
+            h = np.zeros((w1 - w0 + 1, len(mem)))
+            segs.append(window_book(one, one.grid[0], panel, w0, w1, mem, fee, sub, h))
+            panel.require_resize(w0, cols[held[w0 - b0] != 0])
+            held[w0 - b0 :] = 0.0
+            held[w0 - b0 : w1 - b0 + 1, [at[int(j)] for j in mem]] = h
         seed = max(w0, i0)
         owned = bought(one, panel, w0, mem)
-        holds.append((seed, w1, owned[~np.isnan(panel.close[seed, owned])]))
-    curve = chain(segs)[i0 - b0 :]
-    return cols, curve / curve[0], held[i0 - b0 :], holds
+        live = panel.trading[seed, owned] if panel.trading is not None else ~np.isnan(panel.close[seed, owned])
+        holds.append((seed, w1, owned[live]))
+    curve, held = chain(segs)[i0 - b0 :], held[i0 - b0 :]
+    if panel.trading is not None:
+        if curve[0] == 0:
+            raise StandardError('the portfolio has zero opening capital')
+        held[curve == 0] = 0.0
+    return cols, curve / curve[0], held, holds
 
 
-def _load(names, grid, interval, venue, prices, fields, inputs):
+def _load(names, grid, interval, venue, prices, fields, inputs, execution=None):
     """Allocate aligned arrays even when the length of the preceding JSON isn't divisible by eight."""
     rows, cols = len(grid), len(names)
     if venue not in (record.HYPERLIQUID, record.HYPERLIQUID_ALL) or sorted(fields) != inputs:
@@ -1358,11 +1329,20 @@ def _load(names, grid, interval, venue, prices, fields, inputs):
     valid = np.isfinite(close)
     first = valid.argmax(0)
     last = rows - 1 - valid[::-1].argmax(0)
+    missing = ~valid.any(0)
+    if execution is not None:
+        flags, events = execution
+        trading = np.frombuffer(flags, dtype='?').copy().reshape(rows, cols)
+        if (venue != record.HYPERLIQUID or any(':' in name for name in names) or np.any(values['extra_fee_bps'])
+                or (trading & ~valid).any()):
+            raise ValueError('replay 5 needs first-party markets with priced trades and fixed charges')
+        first[missing], last[missing] = rows, -1
+        values.update(trading=trading, observed=trading, events=events)
     if (
-        not valid.any(0).all()
+        (execution is None and missing.any())
         or np.isinf(close).any()
         or (close[valid] <= 0).any()
-        or not np.all(valid.sum(0) == last - first + 1)
+        or not np.all(valid.sum(0) == np.maximum(last - first + 1, 0))
         or not np.isfinite(funding).all()
     ):
         raise ValueError('unsupported price or funding coverage')
@@ -1380,11 +1360,11 @@ def figures(b, fee):
     }
 
 
-def registered(opened, paper, doc, header, data, at, rows, fields):
+def registered(opened, paper, doc, header, data, at, rows, fields, execution):
     """Decode the authenticated definition and the exact market inputs of its chosen cell."""
     version = stores.bound(opened, doc)
-    if version not in (1, 2):
-        raise ValueError('only the first two market replays are supported')
+    if (version == stores.NEW_REPLAY) != (execution is not None):
+        raise ValueError('the replay and market clock disagree')
     proc = Procedure.from_json(doc)
     if proc.hash != opened['procedure_hash']:
         raise ValueError('the reconstructed strategy differs from its registration')
@@ -1393,7 +1373,9 @@ def registered(opened, paper, doc, header, data, at, rows, fields):
     venue, interval, names = header
     raw = memoryview(data)
     grid = np.frombuffer(raw, dtype='<i8', count=rows, offset=at).copy()
-    panel = _load(names, grid, interval, venue, raw[at + 8 * rows :], fields, one.panel_inputs)
+    start = at + 8 * rows
+    prices = raw[start : start + 16 * rows * len(names)]
+    panel = _load(names, grid, interval, venue, prices, fields, one.panel_inputs, execution)
     hashes = {'panel_sha256': panel.digest(), 'inputs_sha256': panel.inputs_digest(one.panel_inputs)}
     if any(paper[key] != value for key, value in hashes.items()):
         raise ValueError('the decoded market inputs differ from the published ones')

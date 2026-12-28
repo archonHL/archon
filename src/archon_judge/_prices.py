@@ -125,6 +125,12 @@ def _due(panel: Panel, t: int, i0: int, cadence: str) -> bool:
     return cadence == 'bar' or t == i0 or _period(panel.grid[t], cadence) != _period(panel.grid[t - 1], cadence)
 
 
+def _at_close(panel: Panel, members: np.ndarray, t) -> np.ndarray:
+    if panel.trading is not None:
+        return panel.trading[t, members]
+    return panel.last[members] >= t if panel.observed is None else panel.observed[t, members]
+
+
 def _headed(panel: Panel, i0: int, i1: int, head: np.ndarray | None) -> tuple[np.ndarray, np.ndarray, int]:
     """A ranked book's rows from i0 to fill, the ranking it holds and the boundary to rank from: i0, or past ``head``,
     its first rows already worked out (``Replayed.rows``)."""

@@ -14,8 +14,6 @@ from .market import (
     StandardError,
     first_test,
     bought,
-    passive_hold,
-    hold_chain,
     first_row,
     from_row,
     BTC,
@@ -25,7 +23,7 @@ from .market import (
     DAY_MS,
     YEAR_DAYS,
 )
-from .score import return_pct, drawdown_pct, daily_log, chain, sharpe, utc
+from .score import passive_hold, hold_chain, return_pct, drawdown_pct, daily_log, chain, sharpe, utc
 from .standard import CASH_PCT_YEAR
 from .record import HYPERLIQUID, HYPERLIQUID_ALL
 
@@ -99,7 +97,7 @@ def _select(proc, panel, fee, memo):
     if first is None:
         raise Unfitted(f'the store has no test window {FIT_DAYS} days after its first eligible market')
     hold_spans = [(a, b, bought(proc, panel, a, mem)) for a, b, mem in wins]
-    holds = [passive_hold(panel, a, b, owned, fee) for a, b, owned in hold_spans]
+    holds = [passive_hold(panel, a, b, owned, fee, 0) for a, b, owned in hold_spans]
     stamps = [g[a : b + 1] for a, b, _ in wins]
     segs = [
         [
@@ -129,7 +127,7 @@ def _select(proc, panel, fee, memo):
             return return_pct(curve) / max(-drawdown_pct(curve), 1e-9)
         at = np.concatenate([stamps[0][:1], *(s[1:] for s in stamps[:upto])])
         if upto not in controls:
-            control = hold_chain(panel, hold_spans[:upto], fee, holds[:upto])
+            control = hold_chain(panel, hold_spans[:upto], fee, 0, holds[:upto])
             controls[upto] = daily_log(at, control)[0]
         return sharpe((daily_log(at, curve)[0] - controls[upto]).tolist())
 
@@ -181,8 +179,8 @@ def walk(proc: Procedure, panel: Panel, fee_bps: float) -> dict:
     a, b = wins[first][0], wins[-1][1]
     curve = chain(oos)
     owned = bought(proc, panel, a, wins[first][2])
-    hold = passive_hold(panel, a, b, owned, fee)
-    rebalanced = hold_chain(panel, s['hold_spans'][first:], fee, holds[first:])
+    hold = passive_hold(panel, a, b, owned, fee, 0)
+    rebalanced = hold_chain(panel, s['hold_spans'][first:], fee, 0, holds[first:])
     btc = panel.names.index(BTC) if BTC in panel.names else None
     priced_btc = btc is not None and panel.first[btc] <= a and panel.last[btc] == len(g) - 1
     spot = (
