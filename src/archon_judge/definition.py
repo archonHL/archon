@@ -141,9 +141,9 @@ class Procedure:
         ):
             raise ProcedureError('unsupported replay or nested market clock')
         if self.replay and self.sleeves:
-            if (self.gates or any(child.sleeves for _, child in self.sleeves)
+            if (any(child.sleeves for _, child in self.sleeves)
                     or self.construction.keys() - {'kind', *CONSTRUCTIONS['sleeves'], 'halflife_days'}):
-                raise ProcedureError('replay 5 needs an ungated portfolio of long equal rules')
+                raise ProcedureError('replay 5 needs a single layer of long equal rules')
         elif self.replay and (
             self.family not in ('hold', 'breakout', 'sma', 'sma-cross', 'momentum', 'revert', 'burst')
             or self.construction != {'kind': 'equal'} or self.sides != 'long'
@@ -322,7 +322,7 @@ class Procedure:
         procs = [p for _, p in self.sleeves]
         if self.markets or self.liquid or self.lag or self.shorts or self.classes or self.store:
             raise ProcedureError('a portfolio names no markets, liquid, lag, shorts, classes or store: its sleeves do')
-        if any(g['kind'] != 'btc_sma' for g in self.gates):
+        if any(g['kind'] not in ('btc_sma', 'btc_fall') for g in self.gates):
             raise ProcedureError('unsupported portfolio gate')
         if self.warmup_days != max(p.warmup_days for p in procs):
             raise ProcedureError("a portfolio's warmup_days is its longest sleeve's")

@@ -56,7 +56,7 @@ from .definition import (
     Procedure,
 )
 from .panel import MASK
-from .score import chain, daily_log, drawdown_pct, equal_book, hold_chain, return_pct, utc
+from .score import _Incoming, chain, daily_log, drawdown_pct, equal_book, hold_chain, return_pct, utc
 from .standard import (
     FEE_BPS,
     FIT_DAYS,
@@ -248,19 +248,24 @@ def first_row(proc: Procedure, panel: Panel) -> int:
     return int(np.searchsorted(panel.grid, int(half.timestamp() * 1000)))
 
 
-def _positions(proc, params, panel, i0, i1, members, fee, memo):
+def _positions(proc, params, panel, i0, i1, members, fee, memo, incoming=None):
     held = np.zeros((i1 - i0 + 1, len(members)))
-    return window_book(proc, params, panel, i0, i1, members, fee, memo, held), held
+    return window_book(proc, params, panel, i0, i1, members, fee, memo, held, incoming=incoming), held
 
 
-def _sleeve_part(proc, params, panel, i0, i1, members, fee, memo, history):
-    curve, held = _positions(proc, params, panel, i0, i1, members, fee, memo)
+def _sleeve_part(proc, params, panel, i0, i1, members, fee, memo, history, *, settle=False, segment=None):
+    incoming = _Incoming() if settle else None
+    curve, held = _positions(proc, params, panel, i0, i1, members, fee, memo, incoming)
+    if segment is not None:
+        curve = segment  # The walk's chosen curve includes the cost of switching cells.
     full = np.zeros((i1 - i0 + 1, len(panel.names)))
     full[:, members] = held
-    return curve, full, history
+    if incoming is not None:
+        incoming.changes = {r: (members[cols], weights) for r, (cols, weights) in incoming.changes.items()}
+    return curve, full, history, incoming
 
 
-def _fixed(proc: Procedure, panel: Panel, i0: int, i1: int, fee: float, memo: dict) -> dict:
+def _fixed(proc: Procedure, panel: Panel, i0: int, i1: int, fee: float, memo: dict, *, settle=False) -> dict:
     out, kept = {}, memo.setdefault('fixed', {})
     for name, sleeve in proc.sleeves:
         if len(sleeve.grid) != 1:
@@ -279,7 +284,7 @@ def _fixed(proc: Procedure, panel: Panel, i0: int, i1: int, fee: float, memo: di
         paths = _own_paths(memo, panel, sleeve.interval) if c == 0 else kept.setdefault(('paths', c), {})
         mem = members_at(sleeve, part, j0)
         sub = {**kept.get((sleeve.hash, c), {}), 'paths': paths, 'replay_version': version}
-        made = _sleeve_part(sleeve, sleeve.grid[0], part, j0, j1, mem, fee, sub, np.zeros(0))
+        made = _sleeve_part(sleeve, sleeve.grid[0], part, j0, j1, mem, fee, sub, np.zeros(0), settle=settle)
         out[name] = made
         kept[sleeve.hash, c] = {k: v for k, v in sub.items() if not isinstance(k, tuple)}
     return out
@@ -295,6 +300,8 @@ def window_book(
     fee: float,
     memo: dict,
     held: np.ndarray | None = None,
+    *,
+    incoming: _Incoming | None = None,
 ) -> np.ndarray:
     if proc.sleeves and proc.gates:
         return gated(proc, params, panel, i0, i1, members, fee, memo, held)
@@ -306,13 +313,15 @@ def window_book(
     if kind == 'sleeves':
         parts = memo.get(('parts', fee))
         found = (
-            {n: parts[n][i0] for n, _ in proc.sleeves} if parts is not None else _fixed(proc, panel, i0, i1, fee, memo)
+            {n: parts[n][i0] for n, _ in proc.sleeves}
+            if parts is not None else _fixed(proc, panel, i0, i1, fee, memo, settle=incoming is not None)
         )
-        return portfolio(proc, params, panel, i0, i1, members, fee, found, held)
+        return portfolio(proc, params, panel, i0, i1, members, fee, found, held, incoming=incoming)
     X = exposure(proc, params, panel, i0, i1, members, memo)
     vol, share = memo['vol'], memo['breadth']
     if kind == 'equal':
-        return equal_book(panel, X, i0, i1, members, fee, held, proc.short_rules.get('cap_pct', 0) / 100)
+        return equal_book(panel, X, i0, i1, members, fee, held, proc.short_rules.get('cap_pct', 0) / 100,
+                          incoming=incoming)
     if kind == 'slots':
         return slots(proc, panel, X, i0, i1, members, fee, held)
     if kind == 'legs':
@@ -335,17 +344,35 @@ def gated(
 ) -> np.ndarray:
     if 'book_open' not in memo:  # no window or cost changes it
         memo['book_open'] = gate_open(proc, panel, members)[:, 0] > 0
-    C, H = _positions(proc.ungated, params, panel, i0, i1, members, fee, memo)
+    settled = _Incoming() if proc.replay else None
+    C, H = _positions(proc.ungated, params, panel, i0, i1, members, fee, memo, settled)
     on, fees = memo['book_open'][i0 : i1 + 1], panel.fees(fee, members)
     P, F, flat = panel.close[i0 : i1 + 1, members], panel.funding[i0:i1, members], np.zeros(len(members))
     open_now, equity, out = False, 1.0, [1.0]
     for r in range(len(C)):
-        into = None
+        if settled is not None and C[r] == 0:
+            # Cash outside the gate survives a complete loss inside it.
+            if held is not None:
+                held[r:] = 0.0
+            return np.array(out + [equity] * (len(C) - 1 - r))
+        into = settled.at(r, H[r]) if settled is not None and r in settled.losses else None
         open_next = on[r]
-        if r and open_next != open_now:  # the book pays its own entry at i0, as every book does
-            if into is None:
-                into, _ = _drift(H[r - 1], 1.0, np.nan_to_num(P[r] / P[r - 1] - 1), F[r - 1], P, r - 1, flat)
-            equity *= 1 - _charge(np.abs(into), fees)
+        if r and open_next != open_now:  # The book pays its own entry at i0.
+            payout = panel.payouts.get(i0 + r)
+            paid = payout[members] if payout is not None else None
+            if panel.observed is not None:
+                moving = H[r] if open_next else H[r - 1]
+                if into is not None:
+                    moving = np.logical_or(moving, into) if open_next else into
+                if paid is not None:
+                    moving = np.where(paid, 0, moving)
+                if not panel.observed[i0 + r, members[moving != 0]].all():
+                    open_next = open_now
+            if open_next != open_now:
+                if into is None:
+                    into, _ = _drift(H[r - 1], 1.0, np.nan_to_num(P[r] / P[r - 1] - 1), F[r - 1], P, r - 1, flat,
+                                     settled=paid)
+                equity *= 1 - _charge(np.abs(into), fees)
         if held is not None:
             held[r] = H[r] if open_next else 0.0
         open_now = open_next
@@ -369,12 +396,17 @@ def portfolio(
     fee: float,
     parts: dict,
     held: np.ndarray | None = None,
+    *,
+    incoming: _Incoming | None = None,
 ) -> np.ndarray:
     c = proc.construction
     names = [n for n, _ in proc.sleeves]
     C = np.stack([parts[n][0] for n in names], axis=1)
     H = np.stack([parts[n][1][:, members] for n in names], axis=0)  # sleeve x row x member
     days = [list(parts[n][2]) for n in names]
+    if incoming is not None:
+        settled = [parts[n][3] for n in names]
+        incoming.losses.update(r for rows in settled for r in rows.losses)
     gross = np.array([p.trade_gross for _, p in proc.sleeves])
     target = params['target_vol_pct'] / 100
     g = panel.grid
@@ -393,7 +425,17 @@ def portfolio(
                 for d, lr in zip(days, np.log(np.maximum(C[r], 1e-12) / np.maximum(C[mark], 1e-12))):
                     d.append(float(lr))
             mark = r
-        if _due(panel, t, i0, c['rebalance']):
+        rebalance = _due(panel, t, i0, c['rebalance'])
+        before = None
+        if incoming is not None and r in incoming.losses:
+            # Use surviving balances before this close's orders, including component fees and funding.
+            if rebalance or any(r in rows.changes for rows in settled):
+                prior = H[:, r].copy()
+                for j, rows in enumerate(settled):
+                    if r in rows.changes:
+                        prior[j] = rows.at(r, parts[names[j]][1][r])[members]
+                before = V @ prior / equity
+        if rebalance:
             a, k = _sleeve_allocation(days, c, target)
             full_gross = float(a @ gross)
             if masked:
@@ -431,11 +473,15 @@ def portfolio(
                         reserve = math.fsum((reserve_share * equity, *(k * a * equity - V)))
         if held is not None:
             held[r] = np.tensordot(V, H[:, r], axes=1) / equity if equity > 0 else 0.0
+            if before is not None:
+                incoming.record(r, before, held[r])
         if t == i1:
             break
         step = steps[r]
         remaining = V * step
         if masked and losses[r]:
+            if incoming is not None:
+                incoming.losses.add(r + 1)
             equity = math.fsum((reserve, *remaining))
         else:
             equity += float(V @ (step - 1))
@@ -678,10 +724,16 @@ def slots(
 
 
 def _drift(
-    h: np.ndarray, equity: float, ret_t: np.ndarray, F_t: np.ndarray, P: np.ndarray, t: int, entry: np.ndarray | None
+    h: np.ndarray, equity: float, ret_t: np.ndarray, F_t: np.ndarray, P: np.ndarray, t: int, entry: np.ndarray | None,
+    *, settled: np.ndarray | None = None,
 ) -> tuple[np.ndarray, float]:
     gone, r = (None, ret_t)
     mark = P[t + 1]
+    if settled is not None:
+        paid = settled > 0
+        mark = np.where(paid, settled, mark)
+        r = ret_t.copy()
+        r[paid] = np.nan_to_num(settled[paid] / P[t, paid] - 1)
     if entry is not None and np.count_nonzero(h < 0):
         with np.errstate(invalid='ignore'):
             gone = (h < 0) & (entry > 0) & (mark >= LIQUIDATION * entry)
@@ -693,6 +745,8 @@ def _drift(
     marked = h * (1 + r) / (1 + step)
     if gone is not None:
         marked = np.where(gone, 0.0, marked)
+    if settled is not None:
+        marked[paid] = 0.0  # The payout leaves no position to sell.
     return (marked, equity * (1 + step))
 
 
@@ -1202,7 +1256,8 @@ def _started(proc, panel, i0, i1, fee, memo):
             at.append(panel.grid[w0 + bool(at) : end + 1])
         days = daily_log(np.concatenate(at), chain(segs))[0] if segs else np.zeros(0)
         mem = prepare(i0, i1)
-        out[name] = _sleeve_part(sleeve, sleeve.grid[0], panel, i0, i1, mem, fee, sub, days)
+        out[name] = _sleeve_part(sleeve, sleeve.grid[0], panel, i0, i1, mem, fee, sub, days,
+                                 settle=bool(proc.replay and proc.gates))
     return out
 
 

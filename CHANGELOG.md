@@ -1,5 +1,11 @@
 # What's new
 
+## 3.38.0 · Replay portfolios with Bitcoin filters
+
+In a completed trial under rule 5, the whole portfolio can use Bitcoin’s moving
+average, its fall from a recent high, or both. A holding without a tradable
+price can delay the switch. A forced payout leaves no position to sell.
+
 ## 3.37.3 · Reuse the opening markets in historical comparisons
 
 The continuous hold now starts with the markets already selected for the first

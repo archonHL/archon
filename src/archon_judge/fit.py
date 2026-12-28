@@ -64,8 +64,9 @@ def _parts(proc, panel, fee, memo):
             params = child.grid[best]
             history = lr[days <= own.grid[a]]
             current = _book_input(child, params, a, sub, fee)
-            _, held, _ = market._sleeve_part(current, params, own, a, b, mem, fee, sub, history)
-            parts[name][cut + a] = (seg, held, history)
+            parts[name][cut + a] = market._sleeve_part(
+                current, params, own, a, b, mem, fee, sub, history, settle=bool(proc.replay and proc.gates), segment=seg
+            )
             picks.setdefault(cut + a, {})[name] = _picked(child, params, a, sub, fee)
     memo['parts', fee], memo['picks', fee] = parts, picks
     return parts

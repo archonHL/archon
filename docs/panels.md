@@ -93,10 +93,16 @@ breakout, follow a simple moving average, trade a moving average crossover, foll
 trade mean reversion or buy after a sharp rise. It can name markets and wait one bar before trading.
 
 A portfolio can combine these strategies at the same interval. Each part, called a sleeve,
-uses rule 5. The portfolio itself must have no filters, extra scaling or nested portfolios.
+uses rule 5. The portfolio can apply `btc_sma`, `btc_fall` or both to all its holdings.
+It cannot add extra scaling or hold another portfolio.
 The closing line must confirm the market archive. At a rebalance, a sleeve with a holding
 that cannot trade keeps its capital. The reader charges only the transfers that can execute.
 Money assigned to a liquidated sleeve stays in cash until its next book.
+
+If a Bitcoin filter changes at a close, the portfolio waits for prices on every
+position that would have to trade. A market that has already paid out needs no
+sale. When a sleeve loses all its capital, only the surviving positions can
+incur a fee on the switch.
 
 A `burst` buys after a rise in the market, in Bitcoin or in either one. A rise qualifies when
 the log return is at least `k` times its standard deviation over the last `z_days`, including
