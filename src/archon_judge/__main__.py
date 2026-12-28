@@ -378,6 +378,8 @@ def parser() -> argparse.ArgumentParser:
     prices.add_argument('--history', action='store_true', help='fit the settings on prices through the opening close')
     prices.add_argument('--screen', type=Path, help='score that history with your S&P 500 closes and trial count')
 
+    sub.add_parser('speed', help='check and time the published price rules on a fixed example')
+
     cu = sub.add_parser('cut', help='the bar a p-value has to get under after NEFF tries')
     cu.add_argument('neff', type=int, metavar='NEFF')
 
@@ -417,6 +419,15 @@ def run(args: argparse.Namespace) -> int:
                               procedure=args.procedure, history=args.history, screen=read(args.screen) if args.screen else None)
         print(json.dumps(result, allow_nan=False))
         return 0
+    if args.command == 'speed':
+        try:
+            from .speed import benchmark
+        except ModuleNotFoundError as exc:
+            if exc.name == 'numpy':
+                raise ValueError('install the replay extra to time the price rules') from exc
+            raise
+        print(json.dumps(benchmark(), allow_nan=False))
+        return 0
     if args.command == 'cut':
         return show_cut(args.neff)
     if args.command == 'demo':
@@ -433,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == 'test' and args.tries is None:
         print(f'{PROG}: {TRIES_HELP}', file=sys.stderr)
         return 2
-    usage = args.command in ('luck', 'test', 'book', 'cut', 'demo')  # a bad value or file here is a usage error, not a refusal
+    usage = args.command in ('luck', 'test', 'book', 'speed', 'cut', 'demo')  # a bad value or file here is a usage error, not a refusal
     try:
         return run(args)
     except BrokenPipeError:

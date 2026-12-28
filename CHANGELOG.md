@@ -1,5 +1,11 @@
 # What's new
 
+## 3.13.0 · Time the price rules
+
+[Compare a calculation](docs/speed.md) with the published rules on the same machine.
+The new `speed` command reports wall time for a fixed example. The Python function can also check
+prices you supply. One changed decision stops the comparison.
+
 ## 3.12.1 · Faster replays of recent windows
 
 A replay calculates volatility from its first decision onward. That decision still uses the full
