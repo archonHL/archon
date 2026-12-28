@@ -936,7 +936,7 @@ class Book:
     held: np.ndarray
 
 
-def book(proc, cell, panel, start_ms, end_ms, *, version, fee_bps=None):
+def book(proc, cell, panel, start_ms, end_ms, *, version, fee_bps=None, hold_unresolved=None):
     masked = version == stores.NEW_REPLAY
     if (type(version) is not int or version not in (1, 2, stores.NEW_REPLAY)
             or masked != bool(proc.replay) or masked != (panel.trading is not None)):
@@ -958,7 +958,7 @@ def book(proc, cell, panel, start_ms, end_ms, *, version, fee_bps=None):
         members, curve, held, holds = continued(one, panel, i0, i1, fee, memo)
         if masked and curve[-1] > 0:
             panel.require_resize(i1, members[held[-1] != 0])
-    return Book(i0, i1, members, curve, hold_chain(panel, holds, fee, one.costs), held)
+    return Book(i0, i1, members, curve, hold_chain(panel, holds, fee, one.costs, unresolved=hold_unresolved), held)
 
 
 def replayed_from(panel: Panel, i0: int) -> int:
@@ -1316,7 +1316,8 @@ def recompute(opened, paper, proc, panel, version, hashes):
     """Use both costs on the same book definition. Only the ordinary paper was issued."""
     grid, cell = panel.grid, opened['cell']
     args = proc, cell, panel, opened['start_ms'], opened['end_ms']
-    b = book(*args, version=version)
+    missing = []
+    b = book(*args, version=version, hold_unresolved=missing)
     ordinary = {
         'first_close_utc': utc(grid[b.i0]),
         'last_close_utc': utc(grid[b.i1]),
@@ -1324,6 +1325,7 @@ def recompute(opened, paper, proc, panel, version, hashes):
         'markets': len(b.members),
         **figures(b, FEE_BPS),
         **hashes,
+        **({'hold_unresolved_marks': sorted(missing)} if missing and 'hold_unresolved_marks' in paper else {}),
     }
     if json.dumps(ordinary, allow_nan=False, sort_keys=True) != json.dumps(paper, allow_nan=False, sort_keys=True):
         different = sorted(
