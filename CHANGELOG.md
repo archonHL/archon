@@ -1,5 +1,10 @@
 # What's new
 
+## 3.28.1 · Replay low-volatility choices faster
+
+When several markets compete for a free position, the reader now measures their price
+variation in batches. It keeps the same prices, tie order and waiting period for a new market.
+
 ## 3.28.0 · Check a funding limit
 
 The [reader](docs/panels.md) can now test a rule 5 funding limit when the closing line confirms

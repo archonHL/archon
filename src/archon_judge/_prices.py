@@ -259,17 +259,27 @@ def priority(proc: Procedure, panel: Panel, t: int, j: int, side: float) -> floa
 
 def _queue(proc: Procedure, panel: Panel, t: int, js: np.ndarray, sides: np.ndarray) -> list[int]:
     """The positions in ``js`` in the order they take free slots at boundary ``t``: by ``priority``, then name order.
-    strength is ``priority``'s own arithmetic over every waiting market at once."""
+    Strength and volatility use ``priority``'s arithmetic over waiting markets together."""
     if len(js) < 2:
         return list(range(len(js)))
     c, names = proc.construction, js.tolist()
-    if c['rank'] == 'strength':
+    if c['rank'] in ('strength', 'low_vol'):
         bars = _bars(c['rank_days'], proc.interval)
         if t < bars:
             keys = [math.inf] * len(names)
-        else:
+        elif c['rank'] == 'strength':
             gain = panel.close[t][js] / panel.close[t - bars][js] - 1
             keys = np.where(t - bars < panel.first[js], math.inf, -gain * np.sign(sides)).tolist()
+        else:
+            # A contiguous row per eligible market preserves priority's reduction order.
+            ready = np.flatnonzero(t - bars >= panel.first[js])
+            step = max(1, VOL_BLOCK // (bars + 1))
+            vol = np.full(len(js), math.inf)
+            for start in range(0, len(ready), step):
+                take = ready[start:start + step]
+                logs = np.array([np.log(panel.close[t - bars:t + 1, j]) for j in js[take]])
+                vol[take] = np.std(np.diff(logs), axis=1)
+            keys = vol.tolist()
     else:
         keys = [priority(proc, panel, t, j, side) for j, side in zip(names, sides)]
     return sorted(range(len(names)), key=lambda k: (keys[k], names[k]))
