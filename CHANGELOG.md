@@ -1,5 +1,11 @@
 # What's new
 
+## 3.38.1 · Simulate a portfolio after one part loses all its capital
+
+In a rule 5 study, money allocated to a sleeve that has lost all its capital
+stays in cash. Earlier simulations could put that money back into the market.
+The replay of completed trials already followed this rule.
+
 ## 3.38.0 · Replay portfolios with Bitcoin filters
 
 In a completed trial under rule 5, the whole portfolio can use Bitcoin’s moving

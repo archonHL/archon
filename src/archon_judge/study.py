@@ -14,7 +14,7 @@ from . import calibrate, fit, market, score
 Observer = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, float]]
 
 
-def _panel(closes, funding, names):
+def _panel(rule, closes, funding, names):
     """Only BTC keeps its label. The sampled index is a benchmark on every row, including weekends."""
     stamps = calibrate.T0_MS + score.DAY_MS * (1 + np.arange(len(closes)))
     keep = [i for i, name in enumerate(names) if name != 'spx']
@@ -23,9 +23,12 @@ def _panel(closes, funding, names):
         spx.update(score._series(stamps, closes[:, names.index('spx')]))
     labels = [market.BTC if names[i] == market.BTC else f'M{i:02d}' for i in keep]
     zeros = np.zeros(len(keep), int)
+    # Every simulated market trades at every generated close. Replay 5 uses this
+    # clock to keep new allocations to a liquidated component in cash.
+    trading = np.ones((len(stamps), len(keep)), bool) if rule.replay else None
     panel = market.Panel(
         labels, stamps, closes[:, keep], funding[:, keep], zeros, np.full(len(keep), len(stamps) - 1),
-        zeros.copy(), '1d', 'synthetic',
+        zeros.copy(), '1d', 'synthetic', trading=trading, observed=trading,
     )
     return panel, spx
 
@@ -49,7 +52,7 @@ def control(doc: dict) -> Observer:
         raise ValueError('supply a single daily market rule with direct long exposures')
 
     def observe(closes, funding):
-        panel, _ = _panel(closes, funding, [None] * closes.shape[1])
+        panel, _ = _panel(rule, closes, funding, [None] * closes.shape[1])
         base = fit.walk(rule, panel, score.FEE_BPS)
         book, _ = score.daily_log(base['_stamps'], base['_curve'])
         hold, _ = score.daily_log(base['_stamps'], base['_hold'])
@@ -105,7 +108,7 @@ def run(doc: dict, names: Sequence[str], ret: np.ndarray, fund: np.ndarray, *, d
 
     def simulate(start, delta, share):
         prices, funding = calibrate.generate(np.random.default_rng(start), ret, fund, calibrate.DAYS, delta, share, planted)
-        panel, spx = _panel(prices, funding, labels)
+        panel, spx = _panel(proc, prices, funding, labels)
         levels = [fit.walk(proc, panel, fee) for fee in (score.FEE_BPS, score.STRESS_FEE_BPS)]
         v = score.screen(*levels, 1, btc=score.btc_closes(panel), spx=spx, has_btc=market.BTC in panel.names)
         return calibrate.observation(start, v['levels'], v['r1'], v['s2'], calibrate.independent_bets(v['daily_book']))

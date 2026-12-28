@@ -99,6 +99,9 @@ The result gives the fraction that cleared the screen at both costs (`r1`) and e
 ordinary-cost choices, daily test and higher-cost returns for the rule and its hold. Three runs
 demonstrate the calculation. They are too few to estimate a pass rate precisely.
 
+Every market in the simulation can trade at every generated close. Under rule 5, a sleeve
+that loses all its capital stays out of the market. Its next allocation stays in cash.
+
 `BTC` supplies the Bitcoin benchmark and remains a traded market. Lowercase `spx` supplies only
 the S&P 500 benchmark and must have zero funding. The simulator samples its moves with the markets,
 including on synthetic weekends. Omit a benchmark and a run cannot clear the full screen. Other
