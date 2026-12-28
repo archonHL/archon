@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from . import _trend as trend, windows as stores
+from . import _trend as trend, record, windows as stores
 from .standard import YEAR_DAYS
 from .windows import DAY_MS
 
@@ -312,3 +312,33 @@ def from_row(panel: Panel, i: int) -> Panel:
                    funded=np.maximum(panel.funded - i, 0))
     part.cut = panel, i
     return part
+
+
+def universe(proc: Procedure, panel: Panel) -> np.ndarray:
+    """Which of the store's markets the procedure may trade: the ones it names, or all of them, with ``classes``
+    only those the store labels with one of its asset classes. ``store: hyperliquid`` keeps first-party perps of
+    no extra cost class, also checking the dex prefix in legacy stores. Spot requires an explicitly scoped panel."""
+    if (proc.store == record.HYPERLIQUID_SPOT) != (panel.venue == record.HYPERLIQUID_SPOT):
+        raise StandardError('a spot procedure requires a spot panel, and a spot panel an explicit spot procedure')
+    if proc.markets and (missing := sorted(set(proc.markets) - set(panel.names))):
+        raise StandardError(f'the store holds none of {missing}, which the procedure names')
+    allowed = np.isin(panel.names, proc.markets) if proc.markets else np.ones(len(panel.names), bool)
+    if proc.classes:
+        kept = np.array([c in proc.classes for c in panel.classes or ()], bool)
+        if not kept.any():
+            raise StandardError(f'the store labels no market {" or ".join(proc.classes)}')
+        allowed &= kept
+    if proc.store == record.HYPERLIQUID:
+        first_party = np.array([not dex_of(m) for m in panel.names], bool)
+        kept = first_party & (np.asarray(panel.extra_fee_bps, float) == 0)
+        if not kept.any():
+            raise StandardError(f'the store holds no market of the {proc.store} store')
+        if proc.markets and (outside := sorted(set(proc.markets) - {m for m, k in zip(panel.names, kept) if k})):
+            raise StandardError(f'{outside} are not markets of the {proc.store} store, which the procedure keeps to')
+        allowed &= kept
+    return allowed
+
+
+def dex_of(market: str) -> str:
+    """The perp dex a market trades on: "xyz" for "xyz:SP500", "" for the first-party dex."""
+    return market.split(':', 1)[0] if ':' in market else ''

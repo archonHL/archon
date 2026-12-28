@@ -77,6 +77,17 @@ computers. If this happens, keep both files and check the fields in the error me
 the original figures on x86-64 Linux with Python 3.12, NumPy 2.5.4 and OpenBLAS. On an Apple silicon
 Mac with the same Python and NumPy versions, two trials differed in the last decimal places.
 
+### Which markets can the rule use?
+
+Look for `store` in the original definition. A rule that sets it to `hyperliquid` can use only
+perpetuals with no exchange prefix and no extra fee. For example, a prefixed symbol stays out
+even when its extra fee is zero. Naming an excluded market stops the replay.
+
+An omitted or empty `store` leaves this restriction off. Any explicit list of markets, asset
+classes or liquidity limits still applies. Each part of a portfolio can make its own choice.
+The archive label `hyperliquid-all` describes the data available to the rules. It never sets
+their choice. The historical test uses the same selection at each cost.
+
 ## Test the settings on earlier prices
 
 With the replay extra installed, use the same two files to see how the strategy would have done on

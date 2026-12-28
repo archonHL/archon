@@ -1,5 +1,10 @@
 # What's new
 
+## 3.12.0 · Replay a strategy limited to first-party perpetuals
+
+[Check which markets a rule may use](docs/panels.md#which-markets-can-the-rule-use) when an archive
+includes several exchanges. Each part of a portfolio keeps the choice made at registration.
+
 ## 3.11.0 · Measure how often a rule passes
 
 [Repeat the screen on simulated markets](docs/calibrate.md#how-often-does-a-rule-pass) using your own

@@ -127,7 +127,9 @@ class Procedure:
     replay: int = 0
 
     def __post_init__(self):
-        if self.store != '' or any(type(v) is not int or v != 0 for v in (self.tranches, self.costs, self.replay)):
+        if self.store not in ('', record.HYPERLIQUID) or any(
+            type(v) is not int or v != 0 for v in (self.tranches, self.costs, self.replay)
+        ):
             raise ProcedureError('only the original market-only registration is supported')
         if self.family not in FAMILIES:
             raise ProcedureError(f'unknown family {self.family!r}')

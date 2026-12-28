@@ -38,6 +38,7 @@ from ._prices import (
     burst_exposure,
     from_row,
     stretch,
+    universe,
     volatility,
 )
 from .definition import (
@@ -127,18 +128,6 @@ def _path(family: str, params: dict, closes: np.ndarray, start: int) -> list[flo
     if family == 'hold':
         return [1.0] * (len(closes) - start)
     return trend.exposure_path(family, params, closes, start=start)
-
-
-def universe(proc: Procedure, panel: Panel) -> np.ndarray:
-    if proc.markets and (missing := sorted(set(proc.markets) - set(panel.names))):
-        raise StandardError(f'the store holds none of {missing}, which the procedure names')
-    allowed = np.isin(panel.names, proc.markets) if proc.markets else np.ones(len(panel.names), bool)
-    if proc.classes:
-        kept = np.array([c in proc.classes for c in panel.classes or ()], bool)
-        if not kept.any():
-            raise StandardError(f'the store labels no market {" or ".join(proc.classes)}')
-        allowed &= kept
-    return allowed
 
 
 def gate_open(proc: Procedure, panel: Panel, allowed: np.ndarray, lo: int = 0) -> np.ndarray | None:
