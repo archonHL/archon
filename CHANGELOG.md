@@ -1,5 +1,10 @@
 # What's new
 
+## 3.6.0 · Check the strategy behind a closed trial
+
+When a [trial](docs/panels.md) includes its strategy definition, `archon-judge panel` verifies the opening
+against that definition and the market archive. Saved timelines without a definition still work.
+
 ## 3.5.0 · Check the opening and closing lines
 
 `archon-judge panel` now checks the [two record lines](docs/panels.md) when the timeline includes them.

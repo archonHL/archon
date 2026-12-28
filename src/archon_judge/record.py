@@ -216,6 +216,34 @@ def _check_definition(procedure, digest: str, at: str) -> None:
     raise RecordError(f'{at}: the supplied procedure definition does not match its hash')
 
 
+def _check_opening(r: Mapping, procedure: Mapping | None, at: str) -> None:
+    """Validate the opening on its own, with the registered definition when available."""
+    try:
+        windows.bound(r, procedure)
+    except ValueError as exc:
+        raise RecordError(f'{at}: {exc}') from exc
+    if any(type(r.get(edge)) is not int for edge in ('start_ms', 'end_ms')):
+        raise RecordError(f'{at}: window boundaries must be integer milliseconds')
+    if r['end_ms'] - r['start_ms'] != windows.FORWARD_DAYS * windows.DAY_MS:
+        raise RecordError(f'{at}: a window not {windows.FORWARD_DAYS} days long')
+    if _ms(r['written_utc']) >= r['start_ms']:
+        raise RecordError(f'{at}: a window written after its first bar')
+    if procedure is not None:
+        try:
+            windows.check_cell(procedure, r['cell'])
+        except (KeyError, ValueError, TypeError, AttributeError, RecursionError) as exc:
+            raise RecordError(f'{at}: cannot identify the registered window cell: {exc}') from exc
+        try:
+            bar = windows.width_ms(procedure['interval'])
+        except (KeyError, TypeError) as exc:
+            raise RecordError(f'{at}: the window has no supported registered interval') from exc
+        if (r['start_ms'], r['end_ms']) != windows.opening(_ms(r['written_utc']), bar):
+            raise RecordError(f'{at}: the window must start at its registered interval\'s next close')
+    for edge in ('start', 'end'):
+        if edge + '_utc' in r:
+            _check_time(r[edge + '_utc'], r[edge + '_ms'], at, 'window ' + edge + '_utc')
+
+
 def _verdict(r: Mapping, n: int, bodies: Path | None) -> Mapping:
     """Verify the verdict, returning its whole body when one is supplied."""
     s2, at = r['s2'], f'record {r["seq"]}'
@@ -345,35 +373,11 @@ def check(found: Sequence[Mapping], bodies: Path | None = None) -> dict:
         elif kind == 'window-open':
             if r['procedure_hash'] not in registered:
                 raise RecordError(f'{at}: a window on a procedure not registered')
-            procedure = registered[r['procedure_hash']]
-            try:
-                windows.bound(r, procedure)
-            except ValueError as exc:
-                raise RecordError(f'{at}: {exc}') from exc
+            _check_opening(r, registered[r['procedure_hash']], at)
             if any(w['procedure_hash'] == r['procedure_hash'] for w in opened.values()):
                 raise RecordError(f'{at}: the procedure already has an open window')
-            if any(type(r.get(edge)) is not int for edge in ('start_ms', 'end_ms')):
-                raise RecordError(f'{at}: window boundaries must be integer milliseconds')
             if r['procedure_hash'] in closed_at and r['start_ms'] <= closed_at[r['procedure_hash']]:
                 raise RecordError(f'{at}: a window must start after its previous close was recorded')
-            if r['end_ms'] - r['start_ms'] != windows.FORWARD_DAYS * windows.DAY_MS:
-                raise RecordError(f'{at}: a window not {windows.FORWARD_DAYS} days long')
-            if _ms(r['written_utc']) >= r['start_ms']:
-                raise RecordError(f'{at}: a window written after its first bar')
-            if procedure is not None:
-                try:
-                    windows.check_cell(procedure, r['cell'])
-                except (KeyError, ValueError, TypeError, AttributeError, RecursionError) as exc:
-                    raise RecordError(f'{at}: cannot identify the registered window cell: {exc}') from exc
-                try:
-                    bar = windows.width_ms(procedure['interval'])
-                except (KeyError, TypeError) as exc:
-                    raise RecordError(f'{at}: the window has no supported registered interval') from exc
-                if (r['start_ms'], r['end_ms']) != windows.opening(_ms(r['written_utc']), bar):
-                    raise RecordError(f'{at}: the window must start at its registered interval\'s next close')
-            for edge in ('start', 'end'):
-                if edge + '_utc' in r:
-                    _check_time(r[edge + '_utc'], r[edge + '_ms'], at, 'window ' + edge + '_utc')
             opened[r['seq']] = r
         elif kind == 'demotion':
             if r['window'] not in opened:

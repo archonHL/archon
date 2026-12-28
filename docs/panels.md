@@ -34,8 +34,20 @@ and score agree with the lines. It refuses an incomplete pair.
 withheld, including comparisons with hosted accounts. The market checks still run in either case.
 
 A match tells you the files agree with the timeline you saved. The two lines can be far apart.
-[Checking the chain](record.md) takes a copy of the record. Reproducing the strategy's return also
-takes its definition.
+[Checking the chain](record.md) takes a copy of the record.
+
+## Check which strategy ran
+
+A closed trial can include a `procedure` beside the two lines. It contains all the settings registered
+before the trial. The opening line names the settings chosen for that trial, including each part of a
+portfolio. Both original lines keep their fingerprints.
+
+The command checks the definition against the hash in the opening. It checks that the chosen settings
+belong to the definition, that the replay rules agree and that the 50 days start at the next close.
+The market and bar interval must match the archive. A mismatch or a missing line stops the check.
+
+`procedure_verified` is true when these checks pass. It is false when the definition is absent.
+This checks the inputs. The command below calculates returns for weights you supply.
 
 ## Use your own weights
 

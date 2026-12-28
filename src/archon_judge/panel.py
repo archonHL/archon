@@ -19,7 +19,7 @@ def _trial(timeline):
     if len(openings) != 1 or len(closes) != 1 or any(r['kind'] == 'window-unscored' for r in rows):
         raise ValueError('supply the timeline of one closed, scored trial')
     opened, closed = openings[0], closes[0]
-    if 'line' in opened or 'line' in closed:
+    if 'procedure' in timeline or 'line' in opened or 'line' in closed:
         for row in (opened, closed):
             line = row.get('line')
             if not isinstance(line, str) or record.sha256(line.encode()) != row['sha256']:
@@ -28,6 +28,12 @@ def _trial(timeline):
             shown = {k: v for k, v in row.items() if k not in ('name', 'subject', 'sha256', 'line')}
             if not isinstance(saved, dict) or json.dumps({**saved, **shown}, sort_keys=True, separators=(',', ':')) != line:
                 raise ValueError('a record line differs from the timeline')
+            if row is opened:
+                opened = saved
+        if 'procedure' in timeline:
+            procedure = timeline['procedure']
+            record._check_definition(procedure, opened['procedure_hash'], 'trial')
+            record._check_opening(opened, procedure, 'trial')
     paper = closed['paper']
     start, end = record._ms(opened['start_utc']), record._ms(opened['end_utc'])
     written = record._ms(closed['written_utc'])
@@ -37,7 +43,7 @@ def _trial(timeline):
             and record._ms(paper['first_close_utc']) == start and record._ms(paper['last_close_utc']) == end
             and 'signals' not in paper and 'cohort' not in paper):
         raise ValueError('the trial and its close do not agree')
-    return closed, start, end, written
+    return opened, closed, start, end, written
 
 
 def _read(bundle, key, paper):
@@ -74,7 +80,7 @@ def _fees(data, count):
 def verify(timeline: dict, path: Path, targets: dict | None = None) -> dict:
     """Compare with a trusted single-trial timeline, then optionally replay the reader's weights."""
     try:
-        closed, start, end, written = _trial(timeline)
+        opened, closed, start, end, written = _trial(timeline)
         paper = closed['paper']
         with zipfile.ZipFile(path) as bundle:
             if sorted(bundle.namelist()) != ['inputs', 'panel']:
@@ -83,6 +89,8 @@ def verify(timeline: dict, path: Path, targets: dict | None = None) -> dict:
             inputs = _read(bundle, 'inputs', paper)
         header, at = json.JSONDecoder().raw_decode(data.decode('latin-1'))
         venue, interval, names = header
+        if 'procedure' in timeline and (venue != opened['venue'] or interval != timeline['procedure']['interval']):
+            raise ValueError('the registered trial and its market archive disagree')
         if (not isinstance(names, list) or not names or len(set(names)) != len(names)
                 or not all(isinstance(s, str) and s for s in names) or json.dumps(header).encode() != data[:at]):
             raise ValueError('invalid market order')
@@ -101,7 +109,8 @@ def verify(timeline: dict, path: Path, targets: dict | None = None) -> dict:
         raise ValueError('expected a closed trial and its complete market archive') from exc
     result = {'window': closed['window'], 'venue': venue, 'interval': interval, 'markets': names,
               'first_close_utc': paper['first_close_utc'], 'last_close_utc': paper['last_close_utc'],
-              'bars': last - first, 'record_lines': 2 if 'line' in closed else 0}
+              'bars': last - first, 'record_lines': 2 if 'line' in closed else 0,
+              'procedure_verified': 'procedure' in timeline}
     if targets is None:
         return result
     if not fixed:
