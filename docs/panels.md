@@ -90,7 +90,11 @@ interval in every part. It stops if the registration, record lines or required m
 Rule 5 also carries the strategy from its earlier boundary. The reader supports long, equal-weight
 strategies on first-party Hyperliquid perpetuals with no extra fee. The strategy can hold, trade a
 breakout, follow a simple moving average or momentum, or trade mean reversion. It can name specific
-markets. Filters, delay and other options are unsupported.
+markets and wait one bar before trading. Filters and other options are unsupported.
+
+With `lag` set to 1, the strategy acts on a decision at the next close. Both closes must allow trading.
+A missed decision does not carry over to the first close after a gap. At each January or July boundary
+the strategy starts with no pending decision.
 
 A missing quote freezes a position. A carried price cannot trigger an exit or reset a mean reversion trade.
 If the strategy must sell it at a January or July changeover or value it at the end, the calculation

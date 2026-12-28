@@ -1,5 +1,10 @@
 # What's new
 
+## 3.23.0 · Check a one-bar delay
+
+The [reader](docs/panels.md) can now replay all five supported rule 5 strategies with a one-bar
+delay. It checks that the market could trade at both the decision close and the next close.
+
 ## 3.22.0 · Replay portfolio weights
 
 The reader now uses the same function as the desk to divide capital among strategies.

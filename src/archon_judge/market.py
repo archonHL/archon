@@ -889,13 +889,7 @@ def exposure(
         ):
             memo[cell] = _packed(_gated(rule_path(proc, params, panel, memo, members), G))
         X = memo[cell][i0 : i1 + 1].astype(float)
-    return _as_traded(proc, panel, X, i0)
-
-
-def _as_traded(proc: Procedure, panel: Panel, X: np.ndarray, i0: int) -> np.ndarray:
-    if proc.lag:
-        X = np.vstack([np.zeros((1, X.shape[1])), X[:-1]])
-    return short_rules(proc, panel, X, i0)
+    return _as_traded(proc, panel, X, i0, i1, members)
 
 
 def short_rules(proc: Procedure, panel: Panel, X: np.ndarray, i0: int) -> np.ndarray:
@@ -1368,3 +1362,22 @@ def market_exposure(proc: Procedure, params: dict, panel: Panel, members: Sequen
             x[max(a + _bars(params['days'], proc.interval) - seed, 0):] = 0.0
         X[seed:b + 1, j] = x if panel.trading is None else np.where(panel.trading[seed:b + 1, j], x, 0.)
     return X
+
+
+def _as_traded(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, members: np.ndarray) -> np.ndarray:
+    """``exposure``'s gated rule ``X`` from each boundary i0..i1 as it is traded: a bar late with ``lag``, and under the
+    short rules."""
+    if panel.trading is not None:
+        X = np.where(panel.trading[i0:i1 + 1], X, 0.0)
+    if proc.lag and proc.family != 'pair':  # a pair trades its decisions a bar late itself (pair_exposure)
+        X = np.vstack([np.zeros((1, X.shape[1])), X[:-1]])
+        if panel.trading is not None:  # a signal waits a bar, the end of trading does not
+            X = np.where(panel.trading[i0:i1 + 1], X, 0.0)
+    if panel.funding_known is not None:
+        gaps = np.isnan(X)
+        if panel.strict and gaps[:, members].any():
+            r, j = np.argwhere(gaps[:, members])[0]
+            raise StandardError(f'{panel.names[members[j]]} has unresolved funding for its gate at {utc(panel.grid[i0 + r])}')
+        if gaps.any():
+            X = np.where(gaps, 0.0, X)
+    return short_rules(proc, panel, X, i0)
