@@ -102,6 +102,38 @@ after the original test. It cannot establish the original verdict or a place in 
 Some trials have too little earlier history to make a choice. Others can omit inputs that only an
 unchosen setting needs. The command stops in either case. You can still use `--procedure` on its own.
 
+## Score the history
+
+Save your S&P 500 closing levels and the number of strategies tried in a file called
+`comparison`. This short example shows the format with invented numbers.
+
+```json
+{"neff": 7, "spx": {"2021-12-30": 4600, "2021-12-31": 4612.5, "2022-01-03": 4570}}
+```
+
+Use a positive integer for `neff`. It sets the [statistical cut](standard.md#what-counts-as-a-try). Include every strategy
+tried in the comparison, even the failures. The command takes this count from you. The published
+trial alone cannot establish it.
+
+Use the New York session date for each positive close. Supply every trading day needed by the
+history, including the last session before the first test day. The calendar covers 2019 through 2028.
+Omit weekends and exchange holidays. The calculation uses each close from the next UTC midnight
+and carries it across days when the exchange was shut. Bitcoin prices come from the market archive.
+
+```sh
+archon-judge panel timeline prices.zip --screen comparison
+```
+
+The result includes the same price history as `--history`. In `history.screen`, `r1` reports whether
+the portfolio clears the return and drawdown tests at both costs. `s2` includes the trial count,
+cut and p-value after accounting for the benchmarks. The daily series are log returns keyed by
+UTC midnight in milliseconds. When a required S&P 500 close is missing or the archive has no
+Bitcoin market, `benchmarks` is null and the screen cannot pass. A gap in an existing Bitcoin
+series stops the calculation.
+
+Your inputs stay on your computer. This result cannot authenticate the original trial count,
+the original index data or any place in the rankings.
+
 ## Use your own weights
 
 Save this as `weights` to put half the portfolio in Bitcoin from the first close. A time of 1 means

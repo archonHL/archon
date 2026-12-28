@@ -81,7 +81,7 @@ def _inputs(data, count):
 
 
 def verify(timeline: dict, path: Path, targets: dict | None = None, *,
-           procedure: bool = False, history: bool = False) -> dict:
+           procedure: bool = False, history: bool = False, screen: dict | None = None) -> dict:
     """Authenticate the two streams once for both the reader's book and the original trial."""
     try:
         opened, closed, start, end, written = _trial(timeline)
@@ -115,6 +115,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
               'first_close_utc': paper['first_close_utc'], 'last_close_utc': paper['last_close_utc'],
               'bars': last - first, 'record_lines': 2 if 'line' in closed else 0,
               'procedure_verified': 'procedure' in timeline}
+    history = history or screen is not None
     if procedure or history:
         if len(timeline['records']) != 2 or not result['record_lines'] or not result['procedure_verified']:
             raise ValueError('replay needs both original lines and the published strategy')
@@ -130,7 +131,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
             result['replay'] = market.recompute(opened, paper, proc, prices, version, hashes)
         if history:
             from . import fit
-            result['history'] = fit.history(proc, prices, version, first)
+            result['history'] = fit.history(proc, prices, version, first, screen=screen)
     if targets is None:
         return result
     if not fixed:

@@ -5,12 +5,16 @@ import math
 import statistics as st
 from datetime import datetime, timezone
 from statistics import NormalDist
-from typing import Sequence
+from typing import TYPE_CHECKING, Iterator, Sequence
 
 import numpy as np
 
+from ._prices import BTC, StandardError
 from .standard import CASH_DAY, FEE_BPS, FWER, MIX_FALL, STRESS_FEE_BPS, YEAR_DAYS
 from .windows import DAY_MS
+
+if TYPE_CHECKING:
+    from .market import Panel
 
 NORMAL = NormalDist()
 
@@ -188,3 +192,156 @@ def rule(levels: dict, excess: np.ndarray, book: np.ndarray, btc: np.ndarray | N
 
 def utc(ms) -> str:
     return datetime.fromtimestamp(int(ms) / 1000, tz=timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+
+
+class BenchmarkUnavailable(StandardError):
+    """A counted comparison that needs more data or the original replay before it can produce a verdict."""
+
+
+def btc_closes(panel: Panel) -> dict[int, float]:
+    """BTC's close at each UTC midnight of the panel while it trades, by day (ms). Empty for a store without BTC."""
+    if BTC not in panel.names:
+        return {}
+    j = panel.names.index(BTC)
+    c = panel.close[:, j]
+    at = (panel.grid % DAY_MS == 0) & ~np.isnan(c)
+    if panel.observed is not None:
+        at &= panel.observed[:, j]
+    return {int(d): float(v) for d, v in zip(panel.grid[at], c[at])}
+
+
+class _ResampledCloses(dict[int, float]):
+    """The calibration experiment assigns a fresh sample to every boundary, including holidays."""
+
+
+def _starts(days: Sequence[int]) -> list[int]:
+    """Where each of a book's ``days`` starts: the day before the first, then the previous day."""
+    ends = [int(d) for d in days]
+    return [ends[0] - DAY_MS, *ends[:-1]] if ends else []
+
+
+def btc_returns(days: Sequence[int], closes: dict[int, float]) -> np.ndarray | None:
+    """BTC's daily log return over each of a book's ``days``: from the day before (or the previous day of a book whose
+    days skip one) to that day's close. None when ``closes`` misses any of them."""
+    starts, ends = _starts(days), [int(d) for d in days]
+    if not all(d in closes for d in (*starts, *ends)):
+        return None
+    return np.log(np.array([closes[d] for d in ends]) / np.array([closes[d] for d in starts]))
+
+
+NYSE_CLOSED = frozenset({
+    '2019-01-01', '2019-01-21', '2019-02-18', '2019-04-19', '2019-05-27', '2019-07-04', '2019-09-02', '2019-11-28',
+    '2019-12-25', '2020-01-01', '2020-01-20', '2020-02-17', '2020-04-10', '2020-05-25', '2020-07-03', '2020-09-07',
+    '2020-11-26', '2020-12-25', '2021-01-01', '2021-01-18', '2021-02-15', '2021-04-02', '2021-05-31', '2021-07-05',
+    '2021-09-06', '2021-11-25', '2021-12-24', '2022-01-17', '2022-02-21', '2022-04-15', '2022-05-30', '2022-06-20',
+    '2022-07-04', '2022-09-05', '2022-11-24', '2022-12-26', '2023-01-02', '2023-01-16', '2023-02-20', '2023-04-07',
+    '2023-05-29', '2023-06-19', '2023-07-04', '2023-09-04', '2023-11-23', '2023-12-25', '2024-01-01', '2024-01-15',
+    '2024-02-19', '2024-03-29', '2024-05-27', '2024-06-19', '2024-07-04', '2024-09-02', '2024-11-28', '2024-12-25',
+    '2025-01-01', '2025-01-09', '2025-01-20', '2025-02-17', '2025-04-18', '2025-05-26', '2025-06-19', '2025-07-04',
+    '2025-09-01', '2025-11-27', '2025-12-25', '2026-01-01', '2026-01-19', '2026-02-16', '2026-04-03', '2026-05-25',
+    '2026-06-19', '2026-07-03', '2026-09-07', '2026-11-26', '2026-12-25', '2027-01-01', '2027-01-18', '2027-02-15',
+    '2027-03-26', '2027-05-31', '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24',
+    '2028-01-17', '2028-02-21', '2028-04-14', '2028-05-29', '2028-06-19', '2028-07-04', '2028-09-04', '2028-11-23',
+    '2028-12-25',
+})
+
+
+NYSE_LAST_YEAR = 2028
+
+
+def nyse_covers(day_ms: int) -> bool:
+    """Whether ``NYSE_CLOSED`` reaches the session that ends by the UTC midnight ``day_ms``, so ``last_session``
+    can name it."""
+    return datetime.fromtimestamp((int(day_ms) - DAY_MS) / 1000, tz=timezone.utc).year <= NYSE_LAST_YEAR
+
+
+def last_session(day_ms: int) -> int:
+    """The stamp of the S&P 500's last close by the UTC midnight ``day_ms``: the latest NYSE session that ended by
+    then, weekends and the ``NYSE_CLOSED`` holidays skipped, so a holiday carries the last close as a weekend does.
+    Raises ValueError past the calendar (``nyse_covers``)."""
+    if not nyse_covers(day_ms):
+        raise ValueError(f'the NYSE calendar ends with {NYSE_LAST_YEAR}; extend NYSE_CLOSED to reach {utc(day_ms)}')
+    d = int(day_ms) - DAY_MS
+    while (at := datetime.fromtimestamp(d / 1000, tz=timezone.utc)).weekday() >= 5 or at.strftime('%Y-%m-%d') in NYSE_CLOSED:
+        d -= DAY_MS
+    return d + DAY_MS
+
+
+def _factor_boundaries(days: Sequence[int], opening: int | None = None) -> list[int]:
+    """The factor's existing opening and ends, plus the book's first observed midnight when they differ."""
+    if not len(days):
+        return []
+    bounds = [int(days[0]) - DAY_MS, *days]
+    if opening is not None and opening != bounds[0]:
+        bounds.insert(0, opening)
+    return bounds
+
+
+def _session_closes(boundaries: Sequence[int], closes: dict[int, float]) -> Iterator[tuple[int, float | None]]:
+    resampled = isinstance(closes, _ResampledCloses)
+    for boundary in boundaries:
+        session = int(boundary) if resampled else last_session(int(boundary) // DAY_MS * DAY_MS)
+        value = closes.get(session)
+        yield session, value if value is not None and math.isfinite(value) and value > 0 else None
+
+
+def _missing_spx(boundaries: Sequence[int], closes: dict[int, float]) -> int | None:
+    """First required NYSE session with no usable close."""
+    return next((session for session, value in _session_closes(boundaries, closes) if value is None), None)
+
+
+def spx_returns(days: Sequence[int], closes: dict[int, float], *, opening: int | None = None) -> np.ndarray | None:
+    """The S&P 500's log return over each of a book's ``days``, from the last close stamped by its start to the last
+    stamped by its end. Each boundary needs the close of its last NYSE session, including the opening anchor.
+    Weekends and holidays share that session; a gap in the book adds no intermediate rebalancing boundary."""
+    if not len(days) or not closes:
+        return None
+    values = [value for _, value in _session_closes(_factor_boundaries(days, opening), closes)]
+    if None in values:
+        return None
+    levels = np.asarray(values[-(len(days) + 1):])
+    return np.log(levels[1:] / levels[:-1])
+
+
+def _book_benchmark_gap(days: Sequence[int], opening: int | None, btc: dict[int, float],
+                        spx: dict[int, float]) -> str | None:
+    missing = _missing_spx(_factor_boundaries(days, opening), spx)
+    if missing is not None:
+        return f'the feeds lack a valid S&P 500 session close stamped {utc(missing)} for this book'
+    for boundary in _factor_boundaries(days):
+        if boundary not in btc:
+            return f'BTC has no close at {utc(boundary)} for this book'
+    return None
+
+
+def _book_factors(days: Sequence[int], btc: dict[int, float], spx: dict[int, float], *,
+                  has_btc: bool, opening: int | None = None):
+    b = btc_returns(days, btc)
+    if len(days) and has_btc and b is None:
+        # An empty daily BTC factor also represents a store without BTC to the writer. Never emit that ambiguity.
+        raise BenchmarkUnavailable(_book_benchmark_gap(days, opening, btc, spx))
+    return b, spx_returns(days, spx, opening=opening)
+
+
+def _series(days, values) -> dict:
+    return {} if values is None else {int(d): float(v) for d, v in zip(days, values)}
+
+
+def screen(base: dict, stress: dict, neff: int, *, btc: dict[int, float], spx: dict[int, float],
+           has_btc: bool) -> dict:
+    """The numerical verdict on two fitted walks and the benchmark closes known at UTC midnight."""
+    stamps = base['_stamps']
+    book, days = daily_log(stamps, base['_curve'])
+    excess = book - daily_log(stamps, base['_hold'])[0]
+    opening = int(stamps[stamps % DAY_MS == 0][0]) if len(days) else None
+    btc, spx = _book_factors(days, btc, spx, has_btc=has_btc, opening=opening)
+    levels = {str(lv['fee_bps']): {k: v for k, v in lv.items() if not k.startswith('_')} for lv in (base, stress)}
+    ex = sorted(r['return_pct'] - r['hold_return_pct'] for r in base['windows'])
+    return dict(
+        standard_version=STANDARD_VERSION,
+        levels=levels, **rule(levels, excess, book, btc, spx, neff),
+        disclosure={'window_win_share': float(st.mean(r['beats_both'] for r in base['windows'])),
+                    'median_window_excess_pts': st.median(ex),
+                    'mean_window_excess_ex_top2_pts': st.mean(ex[:-2] if len(ex) > 2 else ex)},
+        daily_excess=_series(days, excess),
+        daily_book=_series(days, book), daily_btc=_series(days, btc), daily_spx=_series(days, spx))

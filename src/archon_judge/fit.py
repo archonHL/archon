@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import date
+from sys import float_info
+
 import numpy as np
 
-from . import market
+from . import market, score
 from .market import (
     Procedure,
     Panel,
@@ -260,12 +263,39 @@ def through_opening(panel: Panel, end: int) -> Panel:
     )
 
 
-def history(proc: Procedure, panel: Panel, version: int, first: int) -> dict:
+def _sessions(screen: dict) -> dict[int, float]:
+    """Stamp each observed index close at the following UTC midnight."""
+    if not isinstance(screen, dict) or screen.keys() != {'neff', 'spx'} or not isinstance(screen['spx'], dict):
+        raise ValueError('the screen needs neff and an object of S&P 500 closes by session date')
+    score.sidak(screen['neff'])
+    closes = {}
+    for day, value in screen['spx'].items():
+        if not isinstance(day, str) or len(day) != 10:
+            raise ValueError('give each session date as YYYY-MM-DD')
+        session = date.fromisoformat(day)
+        stamp = ((session - date(1970, 1, 1)).days + 1) * DAY_MS
+        if session.isoformat() != day or session.year < 2019 or score.last_session(stamp) != stamp:
+            raise ValueError(f'expected an S&P 500 session date, got {day}')
+        if type(value) not in (int, float) or not 0 < value <= float_info.max:
+            raise ValueError(f'expected a positive finite S&P 500 close on {day}')
+        closes[stamp] = float(value)
+    return closes
+
+
+def history(proc: Procedure, panel: Panel, version: int, first: int, *, screen: dict | None = None) -> dict:
     """A fresh calculation on the archive, ending at the opening close of the trial."""
     prices = through_opening(panel, first)
+    if screen is not None:
+        closes = _sessions(screen)
     levels = both(proc, prices, version=version)
-    return {
-        'through_utc': utc(prices.grid[-1]),
-        'markets': len(prices.names),
-        'levels': {cost: {k: v for k, v in row.items() if not k.startswith('_')} for cost, row in levels.items()},
-    }
+    result = {'through_utc': utc(prices.grid[-1]), 'markets': len(prices.names)}
+    if screen is None:
+        result['levels'] = {cost: {k: v for k, v in row.items() if not k.startswith('_')} for cost, row in levels.items()}
+    else:
+        numbers = score.screen(
+            levels[str(FEE_BPS)], levels[str(STRESS_FEE_BPS)], screen['neff'],
+            btc=score.btc_closes(prices), spx=closes, has_btc=BTC in prices.names,
+        )
+        result['levels'] = numbers.pop('levels')
+        result['screen'] = numbers
+    return result

@@ -1,5 +1,10 @@
 # What's new
 
+## 3.10.0 · Score a strategy on earlier prices
+
+[Run the historical screen](docs/panels.md#score-the-history) with your own S&P 500 closes and count of
+strategies tried. See which costs the portfolio clears and how much of the result the benchmarks explain.
+
 ## 3.9.0 · Check which settings would have won on past prices
 
 [Run the historical test](docs/panels.md#test-the-settings-on-earlier-prices) through the opening close
