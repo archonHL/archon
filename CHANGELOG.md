@@ -1,5 +1,11 @@
 # What's new
 
+## 3.14.0 · Check which markets could trade
+
+[Check a closed trial](docs/panels.md#check-when-a-market-could-trade) under replay rule 5.
+The reader checks which markets could trade at each close and when a forced payout replaced a price.
+It reports the evidence without calculating a new return.
+
 ## 3.13.0 · Time the price rules
 
 [Compare a calculation](docs/speed.md) with the published rules on the same machine.

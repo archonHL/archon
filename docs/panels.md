@@ -20,8 +20,22 @@ Run the last command from a copy of this repository. It checks the opening, the 
 fingerprints, then prints the dates, bar width, market names and number of intervals. It reads the ZIP
 directly. It never connects to the desk or to an account.
 
-The archive is available for closed trials that used market data alone under the first two replay rules.
+Closed trials that used market data alone can have an archive under replay rules 1, 2 and 5.
 An open trial, a trial that ended without a score or a missing archive gives HTTP 404.
+
+## Check when a market could trade
+
+A market can have a price even when you could not trade at that close. Under rule 5 the judge can
+carry a price forward to value a holding. It also records when the exchange settled a market in cash.
+
+Run the same command on a rule 5 archive. Look for `"market_format": "archon-panel-v5"`.
+The `trading_mask` counts all closes in `rows` and markets in `columns`. Its `tradable` count
+tells you how many market and close pairs allowed trading. The `payouts` count covers forced
+settlements. These counts include any history outside the trial.
+
+The command checks the market data against the two fingerprints. It also checks the replay rule
+when the original lines are present. For this format the reader stops there. The calculations below
+with `--procedure`, `--history`, `--screen` or `--book` require rule 1 or 2.
 
 ## Check the two record lines
 
@@ -172,6 +186,11 @@ followed by `_sha256` in the close's `paper`.
   of funding rates. Both matrices use 64-bit floating point numbers in row order with one column per market.
   All three arrays use little-endian bytes and have the same number of rows. The funding at a row applies
   from that close to the next. A missing price outside a market's lifetime is NaN.
+- Under rule 5 the funding matrix is followed by `archon-panel-v5` and a zero byte. The next
+  matrix has the same shape, with one byte per entry. A 1 means the market could trade, a 0 means
+  it could not. Any remaining bytes are consecutive JSON arrays in market order. Each array holds
+  the market name, settlement time in UTC milliseconds and cash per unit. The first close on or
+  after that time carries the payout price and disallows trading. A later close can reopen the market.
 - `inputs` starts with `archon-panel-inputs-v1` and a zero byte. For each field, read a JSON header through
   the next zero byte, then exactly the number of bytes in the last header entry. The first entries give
   the name and format. A numeric field uses `f8le` and includes its shape before its size. A `json` field

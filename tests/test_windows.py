@@ -1,6 +1,31 @@
-from archon_judge import standard, windows
+import struct
+
+import pytest
+
+from archon_judge import panel, standard, windows
 
 HOUR = 3_600_000
+
+
+def test_masked_market_payouts_follow_column_order_and_the_first_close_after_payment():
+    header = ['hyperliquid', '1h', ['A', 'B']]
+    prices = struct.pack('<2q4d', 0, HOUR, 1, 2, 3, 4) + bytes(32)
+    marked = prices + b'archon-panel-v5\0'
+    mask = bytes([1, 0, 0, 1])
+    a, b = b'["A", 1, 3.0]', b'["B", 0, 2]'
+    complete = marked + mask + a + b
+    assert panel._clock(complete, 0, header, 5) == ((0, HOUR), {
+        'market_format': 'archon-panel-v5', 'payouts': 2, 'trading_mask': {'rows': 2, 'columns': 2, 'tradable': 2},
+    })
+    assert panel._clock(marked + mask, 0, header, None)[1]['payouts'] == 0
+    for broken in (mask[:-1], bytes([2]) + mask[1:], mask + a[:-1], mask + a + a, mask + b + a,
+                   mask + b'["A",1,3.0]', mask + b'["A", 1, 2]', mask + b'["B", 1, 4]',
+                   mask + b'["C", 0, 2]', mask + b'["A", true, 3]', mask + b'["A", 3600001, 3]'):
+        with pytest.raises(ValueError):
+            panel._clock(marked + broken, 0, header, None)
+    for data, version in ((prices, 5), (complete, 2)):
+        with pytest.raises(ValueError, match='original replay'):
+            panel._clock(data, 0, header, version)
 
 
 def test_a_window_opens_at_the_next_close_and_runs_forward_days():
