@@ -1,5 +1,14 @@
 # What's new
 
+## 3.37.1 · Keep the correct short through a trading freeze
+
+After a liquidation, a frozen holding can use all available capital. Rounding could
+open a tiny short or drop one that had filled. A later price rise then stopped the
+wrong position. Book replay now follows the original order of operations for the
+remaining capital and holdings. To reproduce an exact report made with 3.37.0,
+use that version (public revision `9676b7bb288d`). Even the last decimal place
+can change a report fingerprint.
+
 ## 3.37.0 · Replay a completed outside book
 
 Supply the original [post log and report](docs/record.md#replay-a-completed-book)

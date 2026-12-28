@@ -80,8 +80,10 @@ def _trade(held, wanted, live, fees):
         return [scale * x if on else old for on, x, old in zip(live, wanted, held)]
 
     # The fee is piecewise linear. Each slope has magnitude below one, so there is at most one solution.
-    if charge(orders(1)) == 0:
-        return held, 1.0
+    # Check the upper endpoint too. A nonzero fee can round away at full capital.
+    full = orders(1)
+    if 1 - charge(full) == 1:
+        return full, 1.0
     if charge(orders(0)) >= 1:
         raise ValueError('capital cannot cover closing fees')
     low, high = 0.0, 1.0
@@ -128,14 +130,14 @@ def _curve(bars, posts, fees, require_valued):
                     new[j] = filled[j]
             target, held = new, filled
         payout = end.get('payout', zero)
-        marked = []
+        moves = []
         for j, h in enumerate(held):
             price = payout[j] or end['close'][j]
             if h < 0 and price >= standard.LIQUIDATION * entry[j]:
                 price = standard.LIQUIDATION * entry[j]
                 stopped[j] = True
-            marked.append(h * (price / bar['close'][j] - 1))
-        step = math.fsum(marked) - math.fsum(h * f for h, f in zip(held, end['funding']))
+            moves.append(price / bar['close'][j] - 1)
+        step = math.fsum(h * r for h, r in zip(held, moves)) - math.fsum(h * f for h, f in zip(held, end['funding']))
         if not math.isfinite(step):
             raise ValueError('the move exceeds the range of the calculation')
         if equity <= 0 or step <= -1:
@@ -144,8 +146,9 @@ def _curve(bars, posts, fees, require_valued):
         if not math.isfinite(equity):
             raise ValueError('the prices or payments exceed the range of the calculation')
         curve.append(equity)
-        held = [(h + change) / (1 + step) if not paid and not stop else 0.0
-                for h, change, paid, stop in zip(held, marked, payout, stopped)]
+        # Keep the order of operations. Rounding a full frozen holding down can open a spurious short.
+        held = [h * (1 + r) / (1 + step) if not paid and not stop else 0.0
+                for h, r, paid, stop in zip(held, moves, payout, stopped)]
         target = [0.0 if paid else x for x, paid in zip(target, payout)]
     if require_valued and any(h and not on for h, on in zip(held, bars[-1].get('tradable', ()))):
         raise ValueError('an open position has no executable price at the final close')
