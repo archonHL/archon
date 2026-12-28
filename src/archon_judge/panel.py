@@ -1,0 +1,112 @@
+"""Check both market fingerprints of a closed trial. Read only its scored dates for a supplied book."""
+from __future__ import annotations
+
+import hashlib
+import json
+import struct
+import time
+import zipfile
+import zlib
+from pathlib import Path
+
+from . import book, record
+
+
+def _trial(timeline):
+    rows = timeline['records']
+    openings = [r for r in rows if r['kind'] == 'window-open']
+    closes = [r for r in rows if r['kind'] == 'window-close']
+    if len(openings) != 1 or len(closes) != 1 or any(r['kind'] == 'window-unscored' for r in rows):
+        raise ValueError('supply the timeline of one closed, scored trial')
+    opened, closed = openings[0], closes[0]
+    paper = closed['paper']
+    start, end = record._ms(opened['start_utc']), record._ms(opened['end_utc'])
+    written = record._ms(closed['written_utc'])
+    if not (type(opened['seq']) is type(closed['window']) is type(closed['seq']) is int and opened['seq'] == closed['window']
+            and opened['procedure_hash'] == closed['procedure_hash'] and 0 < opened['seq'] < closed['seq']
+            and record._ms(opened['written_utc']) < start < end <= written <= time.time_ns() // 1_000_000
+            and record._ms(paper['first_close_utc']) == start and record._ms(paper['last_close_utc']) == end
+            and 'signals' not in paper and 'cohort' not in paper):
+        raise ValueError('the trial and its close do not agree')
+    return closed, start, end, written
+
+
+def _read(bundle, key, paper):
+    data = bundle.read(key)
+    if hashlib.sha256(data).hexdigest() != paper[key + '_sha256']:
+        raise ValueError(f'{key} differs from the recorded close')
+    return data
+
+
+def _fees(data, count):
+    """Find the side charges in the field stream. Each header includes its own payload length."""
+    prefix = b'archon-panel-inputs-v1\0'
+    if not data.startswith(prefix):
+        raise ValueError('unknown market inputs')
+    at, fees, fixed = len(prefix), None, True
+    while at < len(data):
+        stop = data.index(b'\0', at)
+        name, encoding, *shape, size = json.loads(data[at:stop])
+        at = stop + 1
+        if type(size) is not int or not 0 <= size <= len(data) - at:
+            raise ValueError('bad field size')
+        if name == 'extra_fee_bps':
+            if fees is not None or encoding != 'f8le' or shape != [[count]] or size != count * 8:
+                raise ValueError('expected one charge per market')
+            fees = struct.unpack_from(f'<{count}d', data, at)
+        elif name.startswith(('dated_fees', 'known_fees')) and data[at:at + size] != b'null':
+            fixed = False
+        at += size
+    if fees is None:
+        raise ValueError('no trading charges in the market inputs')
+    return fees, fixed
+
+
+def verify(timeline: dict, path: Path, targets: dict | None = None) -> dict:
+    """Compare with a trusted single-trial timeline, then optionally replay the reader's weights."""
+    try:
+        closed, start, end, written = _trial(timeline)
+        paper = closed['paper']
+        with zipfile.ZipFile(path) as bundle:
+            if sorted(bundle.namelist()) != ['inputs', 'panel']:
+                raise ValueError('expected just panel and inputs')
+            data = _read(bundle, 'panel', paper)
+            inputs = _read(bundle, 'inputs', paper)
+        header, at = json.JSONDecoder().raw_decode(data.decode('latin-1'))
+        venue, interval, names = header
+        if (not isinstance(names, list) or not names or len(set(names)) != len(names)
+                or not all(isinstance(s, str) and s for s in names) or json.dumps(header).encode() != data[:at]):
+            raise ValueError('invalid market order')
+        width = len(names)
+        count, left = divmod(len(data) - at, 8 * (1 + 2 * width))
+        if left or count < 2:
+            raise ValueError('incomplete market rows')
+        times = struct.unpack_from(f'<{count}q', data, at)
+        first, last = times.index(start), times.index(end)
+        if (any(a >= b for a, b in zip(times, times[1:])) or times[-1] > written
+                or type(paper['bars']) is not int or last - first != paper['bars']):
+            raise ValueError('the trial dates do not match the market clock')
+        fees, fixed = _fees(inputs, width)
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, struct.error, IndexError, TypeError,
+            KeyError, AttributeError) as exc:
+        raise ValueError('expected a closed trial and its complete market archive') from exc
+    result = {'window': closed['window'], 'venue': venue, 'interval': interval, 'markets': names,
+              'first_close_utc': paper['first_close_utc'], 'last_close_utc': paper['last_close_utc'],
+              'bars': last - first}
+    if targets is None:
+        return result
+    if not fixed:
+        raise ValueError('replaying your book needs fixed charges')
+    if (not isinstance(targets, dict) or targets.keys() != {'markets', 'posts'}
+            or not isinstance(targets['markets'], list) or not targets['markets']):
+        raise ValueError('supply only markets and posts')
+    columns = [names.index(name) for name in targets['markets']]
+    prices = at + 8 * count
+
+    def row(index):
+        return [struct.unpack_from('<d', data, prices + 8 * (width * index + j))[0] for j in columns]
+
+    bars = [{'ms': times[i], 'close': row(i), **({'funding': row(count + i - 1)} if i > first else {})}
+            for i in range(first, last + 1)]
+    result['book'] = book.replay({**targets, 'extra_fee_bps': [fees[j] for j in columns], 'bars': bars})
+    return result

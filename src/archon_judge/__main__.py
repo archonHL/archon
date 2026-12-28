@@ -13,7 +13,7 @@ from datetime import datetime
 from itertools import accumulate
 from pathlib import Path
 
-from archon_judge import __version__, book, luck, record, returns, standard, windows
+from archon_judge import __version__, book, luck, panel, record, returns, standard, windows
 
 PROG = 'archon-judge'
 STORE = 'hyperliquid'
@@ -370,6 +370,11 @@ def parser() -> argparse.ArgumentParser:
     replay = sub.add_parser('book', help='replay a portfolio from its signed weights, prices and funding')
     replay.add_argument('file', type=Path, metavar='FILE', help='a JSON file like examples/book.json')
 
+    prices = sub.add_parser('panel', help='check a closed trial’s prices and funding against its record')
+    prices.add_argument('timeline', type=Path, metavar='TIMELINE', help='the JSON timeline for one trial')
+    prices.add_argument('archive', type=Path, metavar='ZIP', help='the trial’s market archive')
+    prices.add_argument('--book', type=Path, metavar='FILE', help='replay your markets and posts over those dates')
+
     cu = sub.add_parser('cut', help='the bar a p-value has to get under after NEFF tries')
     cu.add_argument('neff', type=int, metavar='NEFF')
 
@@ -398,6 +403,15 @@ def run(args: argparse.Namespace) -> int:
     if args.command == 'book':
         data = json.loads(args.file.read_text(encoding='utf-8'), object_pairs_hook=record.unique_fields)
         print(json.dumps(book.replay(data), allow_nan=False))
+        return 0
+    if args.command == 'panel':
+        def read(path):
+            value = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=record.unique_fields)
+            if not isinstance(value, dict):
+                raise ValueError(f'{path} needs a JSON object')
+            return value
+        print(json.dumps(panel.verify(read(args.timeline), args.archive, read(args.book) if args.book else None),
+                         allow_nan=False))
         return 0
     if args.command == 'cut':
         return show_cut(args.neff)

@@ -152,7 +152,8 @@ These lines are checked as history. Whether the choice was a good one is a quest
 | The chain wasn't rebuilt or cut short since you last looked | If you kept the head | If you kept the head |
 
 A copy can't tell you who published it, that every try was written down, or that the daily returns came from
-real prices. Checking the prices takes the market data and the strategy itself.
+real prices. For a closed trial, you can [check its prices and funding](panels.md) against the fingerprints
+in the closing line. Repeating the strategy's trades takes its definition and settings too.
 
 ## Checking a revealed commitment
 

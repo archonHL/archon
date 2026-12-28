@@ -11,7 +11,8 @@ in plain words and saves the exact details for further down.
 4. [Recompute a verdict by hand](walkthrough.md): reach a verdict yourself in a few lines of Python.
 5. [From an idea to an order](architecture.md): what happens between a strategy being written and your account trading.
 
-If you have the weights and closing prices, [replay a portfolio](book.md) at both cost levels.
+If you have weights, [use the prices of a closed trial](panels.md) or [supply your own](book.md) to replay a
+portfolio at both cost levels.
 
 The trading bot has its own docs at [archon.quest/docs](https://archon.quest/docs/).
 

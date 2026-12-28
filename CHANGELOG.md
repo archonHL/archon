@@ -1,5 +1,10 @@
 # What's new
 
+## 3.4.0 · Check the prices of a closed trial
+
+`archon-judge panel` checks prices, funding and charges against the closing record.
+[Use your own weights](docs/panels.md) to replay a portfolio over the same dates.
+
 ## 3.3.0 · Replay a portfolio from its weights
 
 Run `archon-judge book examples/book.json` to follow a portfolio through each close. The two curves
