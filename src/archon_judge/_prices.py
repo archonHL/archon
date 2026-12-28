@@ -1,0 +1,314 @@
+"""Price, exposure and allocation arithmetic on supplied series."""
+from __future__ import annotations
+
+import hashlib
+import math
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from . import _trend as trend, windows as stores
+from .standard import YEAR_DAYS
+from .windows import DAY_MS
+
+if TYPE_CHECKING:
+    from .definition import Procedure
+    from .market import Panel
+
+
+BTC = 'BTC'
+
+
+LONG_FIRST_DISJOINT = 'long_first_disjoint'
+
+
+VOL_BLOCK = 1 << 17  # float64 values per rolling block (1 MiB, or one intact row when wider)
+
+
+class StandardError(ValueError):
+    """A store the standard cannot judge a procedure on."""
+
+
+def _bars(days: float, interval: str) -> int:
+    return math.ceil(days * stores.bars_per_day(interval))
+
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _digest(parts) -> str:
+    h = hashlib.sha256()
+    for part in parts:
+        h.update(part)
+    return h.hexdigest()
+
+
+def _byte_view(array: np.ndarray) -> memoryview | bytes:
+    """Keep one contiguous view for the hash and ZIP writers without copying whole market matrices."""
+    return memoryview(array).cast('B') if array.size else b''
+
+
+def burst_exposure(proc: Procedure, params: dict, panel: Panel) -> np.ndarray:
+    """burst: long for ``hold`` bars from each close whose log return is ``k`` trailing deviations above zero.
+
+    A bar's z is its log return over the population standard deviation of the last ``z_days`` of
+    log returns, that one included; the trigger is the market's own z (own), BTC's at the same
+    close (btc) or either. The latest trigger wins; a long and a short trigger at the same close
+    cancel. The short leg is the same rule on the negated closes (z at or below -k). A market
+    decides from its warm-up on, as ``market_exposure``'s rules do.
+    """
+    n, k, hold = _bars(params['z_days'], proc.interval), params['k'], params['hold']
+    T, M = panel.close.shape
+    with np.errstate(invalid='ignore', divide='ignore'):
+        r = np.vstack([np.zeros((1, M)), np.nan_to_num(np.log(panel.close[1:] / panel.close[:-1]))])
+    s1, s2 = np.cumsum(r, axis=0), np.cumsum(r * r, axis=0)
+    mean, sq = s1.copy(), s2.copy()
+    mean[n:] -= s1[:-n]
+    sq[n:] -= s2[:-n]
+    mean, sq = mean / n, sq / n
+    t = np.arange(T)[:, None]
+    ready = (t - n >= panel.first[None, :]) & (t <= panel.last[None, :])
+    z = np.where(ready, r / np.sqrt(np.maximum(sq - mean * mean, 1e-18)), 0.0)
+    zb = None
+    if params['trigger'] != 'own':
+        if BTC not in panel.names:
+            raise StandardError('the BTC trigger needs BTC in the store')
+        zb = z[:, [panel.names.index(BTC)]]
+
+    def last(zs: np.ndarray, zbtc: np.ndarray | None) -> np.ndarray:
+        """The latest trigger at or before each close, -1 before the first."""
+        trig = zs >= k
+        if zbtc is not None:
+            on = np.broadcast_to(zbtc >= k, zs.shape)
+            trig = on if params['trigger'] == 'btc' else trig | on
+        return np.maximum.accumulate(np.where(trig, t, -1), axis=0)
+
+    up = last(z, zb)
+    X = ((up >= 0) & (t - up < hold)).astype(float)
+    if proc.sides == 'long_short':
+        down = last(-z, None if zb is None else -zb)
+        short, long_ = (down >= 0) & (t - down < hold), X > 0
+        X = np.where(short & (~long_ | (down > up)), -1.0, np.where(short & long_ & (down == up), 0.0, X))
+    seed = np.maximum(panel.first + proc.warm_bars, panel.funded)
+    return np.where((t >= seed[None, :]) & (t <= panel.last[None, :]), X, 0.0)
+
+
+def stretch(params: dict, panel: Panel) -> np.ndarray:
+    """revert's stretch of each market at each boundary, from its last ``n`` closes (NaN before it has them).
+
+    z: the close less their mean over their population standard deviation, the Bollinger band in
+    deviations (0 where they do not move). rsi: RSI(``n``) less 50, the gains of the last ``n``
+    moves over all of their size, times 100 (Cutler's simple average, so it reads those bars alone
+    and no history before them; 0 where nothing moved).
+    """
+    n, c = params['n'], panel.close
+    with np.errstate(invalid='ignore', divide='ignore'):
+        if params['stretch'] == 'z':
+            mean, sd = _rolling(c, n, np.mean), _rolling(c, n, np.std)
+            return np.where(np.isnan(sd), np.nan, np.where(sd > 0, (c - mean) / sd, 0.0))
+        move = np.vstack([np.full((1, c.shape[1]), np.nan), np.diff(c, axis=0)])
+        up, size = _rolling(np.maximum(move, 0.0), n, np.sum), _rolling(np.abs(move), n, np.sum)
+        return np.where(np.isnan(size), np.nan, np.where(size > 0, 100 * up / size - 50, 0.0))
+
+
+def _period(stamp_ms, cadence: str):
+    """The UTC day, the week starting Monday (the epoch was a Thursday) or the UTC month a boundary falls in,
+    of one stamp or an array of them."""
+    if cadence == 'month':
+        return np.asarray(stamp_ms, dtype=np.int64).astype('datetime64[ms]').astype('datetime64[M]').astype(np.int64)
+    return stamp_ms // DAY_MS if cadence == 'day' else (stamp_ms // DAY_MS + 3) // 7
+
+
+def _due(panel: Panel, t: int, i0: int, cadence: str) -> bool:
+    return cadence == 'bar' or t == i0 or _period(panel.grid[t], cadence) != _period(panel.grid[t - 1], cadence)
+
+
+def _headed(panel: Panel, i0: int, i1: int, head: np.ndarray | None) -> tuple[np.ndarray, np.ndarray, int]:
+    """A ranked book's rows from i0 to fill, the ranking it holds and the boundary to rank from: i0, or past ``head``,
+    its first rows already worked out (``Replayed.rows``)."""
+    X = np.zeros((i1 - i0 + 1, len(panel.names)))
+    if head is None:
+        return X, np.zeros(len(panel.names)), i0
+    X[:len(head)] = head
+    return X, head[-1], i0 + len(head)
+
+
+def _ends(names: np.ndarray, score: np.ndarray, q: float, M: int, short: bool = True,
+          *, rank_ties: str | None = None) -> np.ndarray:
+    """Long the q share of ``names`` with the lowest score and short the q share with the highest, ties in name order.
+
+    Each end selects max(1, round(q * n)) markets, never more than half. With long_first_disjoint,
+    the short end skips the selected longs. Otherwise a short overwrites an overlapping long.
+    """
+    x = np.zeros(M)
+    k = min(max(1, math.floor(q * len(names) + 0.5)), len(names) // 2)
+    if k:
+        x[names[np.lexsort((names, score))[:k]]] = 1.0
+        if short:
+            high = names[np.lexsort((names, -score))]
+            if rank_ties == LONG_FIRST_DISJOINT:
+                high = high[x[high] == 0]
+            x[high[:k]] = -1.0
+    return x
+
+
+def btc_trend(panel: Panel, bars: int) -> np.ndarray:
+    """At each boundary: 1 where BTC closes above its ``bars``-bar SMA, -1 below, 0 where it lacks the history.
+
+    ``trend``'s own SMA rule on BTC's closes and on their negation, as the xsmom gate reads it.
+    """
+    if BTC not in panel.names:
+        raise StandardError('the BTC trend gate needs BTC in the store')
+    j = panel.names.index(BTC)
+    a, b = panel.first[j], panel.last[j]
+    out = np.zeros(len(panel.grid))
+    if b - a >= bars:
+        closes = panel.close[a:b + 1, j]
+        up = trend.exposure_path('sma', {'n': bars}, closes, start=bars)
+        down = trend.exposure_path('sma', {'n': bars}, -closes, start=bars)
+        out[a + bars:b + 1] = np.array(up) - np.array(down)
+    return out
+
+
+def _gated(X: np.ndarray, G: np.ndarray | None) -> np.ndarray:
+    return X if G is None else np.where(X > 0, X * G, X)
+
+
+def priority(proc: Procedure, panel: Panel, t: int, j: int, side: float) -> float:
+    """Market ``j``'s place in line for a free slot at boundary ``t``: lower goes first, ties in name order.
+
+    strength: the trailing rank_days return, strongest first for a long and weakest first for a
+    short; low_vol: the lowest trailing volatility; declared: the market's place in the
+    procedure's markets. A market without rank_days of history goes last. The engine fills its
+    free slots by the same number (``engine.Signal.rank``).
+    """
+    c = proc.construction
+    if c['rank'] == 'declared':
+        return float(proc.markets.index(panel.names[j]))
+    bars = _bars(c['rank_days'], proc.interval)
+    if t - bars < panel.first[j]:
+        return math.inf
+    closes = panel.close[t - bars:t + 1, j]
+    if c['rank'] == 'strength':
+        return -float(closes[-1] / closes[0] - 1) * float(np.sign(side))
+    return float(np.std(np.diff(np.log(closes))))
+
+
+def _queue(proc: Procedure, panel: Panel, t: int, js: np.ndarray, sides: np.ndarray) -> list[int]:
+    """The positions in ``js`` in the order they take free slots at boundary ``t``: by ``priority``, then name order.
+    strength is ``priority``'s own arithmetic over every waiting market at once."""
+    if len(js) < 2:
+        return list(range(len(js)))
+    c, names = proc.construction, js.tolist()
+    if c['rank'] == 'strength':
+        bars = _bars(c['rank_days'], proc.interval)
+        if t < bars:
+            keys = [math.inf] * len(names)
+        else:
+            gain = panel.close[t][js] / panel.close[t - bars][js] - 1
+            keys = np.where(t - bars < panel.first[js], math.inf, -gain * np.sign(sides)).tolist()
+    else:
+        keys = [priority(proc, panel, t, j, side) for j, side in zip(names, sides)]
+    return sorted(range(len(names)), key=lambda k: (keys[k], names[k]))
+
+
+def _rolling(a: np.ndarray, bars: int, stat) -> np.ndarray:
+    """``stat(runs, axis=-1)`` of each run of ``bars`` rows of ``a``, row ``i`` holding the run that ends there (NaN
+    before the first)."""
+    out = np.full(a.shape, np.nan)
+    if len(a) >= bars:
+        w = np.lib.stride_tricks.sliding_window_view(a, bars, axis=0)
+        # A block of rows at a time: the whole view would hold rows x markets x bars floats (about 100 GB for a
+        # month of 1h bars over 300 markets and six years).
+        step = max(1, VOL_BLOCK // (w.shape[1] * bars))
+        for s in range(0, len(w), step):
+            out[bars - 1 + s:bars - 1 + s + step] = stat(w[s:s + step], axis=-1)
+    return out
+
+
+def _decay(n: int, halflife: float) -> np.ndarray:
+    """Weights of ``n`` samples, oldest first, halving every ``halflife`` samples back from the newest, summing to 1."""
+    w = 0.5 ** (np.arange(n - 1, -1, -1) / halflife)
+    return w / w.sum()
+
+
+def _std(x: np.ndarray, halflife: float | None) -> np.ndarray:
+    """The population standard deviation of ``x`` along its last axis, exponentially weighted with ``halflife``
+    samples (``_decay``) when one is given."""
+    if halflife is None:
+        return np.std(x, axis=-1)
+    w = _decay(x.shape[-1], halflife)
+    return np.sqrt((x - (x @ w)[..., None]) ** 2 @ w)
+
+
+def _halflife(construction: dict, per_day: float) -> float | None:
+    """The construction's volatility half-life in samples, ``per_day`` of them a day; None weighs them alike."""
+    days = construction.get('halflife_days')
+    return None if days is None else days * per_day
+
+
+def _inverse(vol: np.ndarray) -> np.ndarray:
+    """1 / ``vol``, and 0 where there is none: a market whose closes did not move (zero) or without the history (NaN)
+    takes no inverse-volatility weight. Dividing by a zero there is expected, so it is not warned of."""
+    with np.errstate(divide='ignore'):
+        return np.nan_to_num(1 / vol, posinf=0.0)
+
+
+def volatility(panel: Panel, bars: int, halflife: float | None = None) -> np.ndarray:
+    """Annualised standard deviation of each market's last ``bars`` log returns at every boundary (NaN before),
+    exponentially weighted with ``halflife`` bars when one is given."""
+    with np.errstate(invalid='ignore', divide='ignore'):
+        r = np.diff(np.log(panel.close), axis=0)
+    out = np.full(panel.close.shape, np.nan)
+    out[1:] = _rolling(r, bars, lambda runs, axis: _std(runs, halflife))
+    return out * math.sqrt(stores.bars_per_day(panel.interval) * YEAR_DAYS)
+
+
+def _book_vol(ret: np.ndarray, t: int, bars: int, w: np.ndarray, interval: str, halflife: float | None = None) -> float:
+    """Annualised volatility weights ``w`` would have had over the ``bars`` returns ending at boundary ``t``,
+    exponentially weighted with ``halflife`` bars when one is given."""
+    x = ret[max(t - bars, 0):t] @ w
+    if halflife is None and (n := len(x)):
+        d = x - np.add.reduce(x) / n  # np.std's own steps, without its per-call overhead
+        sd = math.sqrt(np.add.reduce(d * d) / n)
+    else:
+        sd = np.std(x) if not len(x) else _std(x, halflife)
+    return float(sd) * math.sqrt(stores.bars_per_day(interval) * YEAR_DAYS)
+
+
+def _charge(traded: np.ndarray, fees) -> float:
+    """The fee on ``traded``, each member's change of weight: ``fees`` one number (``Panel.fees``) or one per member."""
+    return fees * traded.sum() if np.ndim(fees) == 0 else float(traded @ fees)
+
+
+def _capped(proc: Procedure, target: np.ndarray) -> np.ndarray:
+    """Target weights with no short below the procedure's cap; a long procedure's are returned as they are."""
+    return np.maximum(target, -proc.short_rules['cap_pct'] / 100) if proc.short_rules else target
+
+
+def _breadth_scale(share: float, floor_pct: float, full_pct: float) -> float:
+    """None of the book at the floor share, all of it at the full share, linear between (a step where they meet)."""
+    if np.isnan(share):
+        return 0.0
+    if full_pct > floor_pct:
+        return float(np.clip((share * 100 - floor_pct) / (full_pct - floor_pct), 0.0, 1.0))
+    return float(share * 100 >= full_pct)
+
+
+def _own_paths(memo: dict, panel: Panel, interval: str) -> dict:
+    """The rule paths a sleeve on ``interval`` bars shares: ``memo``'s, or that bar width's own."""
+    return memo.setdefault('paths', {}) if interval == panel.interval else memo.setdefault(('paths', interval), {})
+
+
+def from_row(panel: Panel, i: int) -> Panel:
+    """``panel`` from row ``i``: views of the same arrays, each market's first, last and funded row moved with it."""
+    if i == 0:
+        return panel
+    rows = {f: getattr(panel, f)[i:] for f in ('grid', 'close', 'funding', 'volume', 'taker', 'observed', 'funding_known', 'trading')
+            if getattr(panel, f) is not None}
+    part = replace(panel, **rows, first=np.maximum(panel.first - i, 0), last=np.maximum(panel.last - i, -1),
+                   funded=np.maximum(panel.funded - i, 0))
+    part.cut = panel, i
+    return part

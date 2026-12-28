@@ -84,3 +84,7 @@ def withdraws(close: Mapping, verdict: Mapping | None) -> bool:
         return False
     tested = verdict['levels'][str(STRESS_FEE_BPS)]['drawdown_pct']
     return close['paper']['drawdown_pct'] < (line(tested) if 'line_pct' in close else tested)
+
+
+def bars_per_day(interval: str) -> float:
+    return DAY_MS / width_ms(interval)

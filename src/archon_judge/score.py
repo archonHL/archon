@@ -9,7 +9,7 @@ from typing import Sequence
 
 import numpy as np
 
-from .standard import CASH_DAY, CASH_PCT_YEAR, FEE_BPS, FWER, MIX_FALL, STRESS_FEE_BPS, YEAR_DAYS
+from .standard import CASH_DAY, FEE_BPS, FWER, MIX_FALL, STRESS_FEE_BPS, YEAR_DAYS
 from .windows import DAY_MS
 
 NORMAL = NormalDist()

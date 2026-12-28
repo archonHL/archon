@@ -47,7 +47,35 @@ belong to the definition, that the replay rules agree and that the 50 days start
 The market and bar interval must match the archive. A mismatch or a missing line stops the check.
 
 `procedure_verified` is true when these checks pass. It is false when the definition is absent.
-This checks the inputs. The command below calculates returns for weights you supply.
+This checks the inputs. To check the result too, replay the strategy.
+
+## Recompute the published result
+
+Install the replay extra in a virtual environment, then use the two files you saved above.
+
+```sh
+python -m pip install '.[replay]'
+archon-judge panel timeline prices.zip --procedure
+```
+
+The command reads the original settings, including the choices for each part of a portfolio. It takes
+prices, funding and any extra charges from the archive. You can disconnect from the network after
+installing the package and saving the files.
+
+On a match, `replay.paper` contains the recomputed result. The check compares every field with the closing
+line, including the strategy and hold returns, both worst falls and both fingerprints. `replay.stress`
+reports the same comparisons at 8.5 basis points per side. The higher cost is a fresh
+calculation. Only the ordinary cost of 5.5 basis points has a published result to compare.
+
+The first rule starts a new portfolio at the opening close. The second carries the strategy from its
+earlier January or July boundary, then measures the change over the trial. The opening decides which
+rule to use. The command supports market data alone, fixed charges and portfolios with the same bar
+interval in every part. It stops if the registration, record lines or required market inputs are missing.
+
+A difference in the last decimal places still stops the command. Array calculations can differ between
+computers. If this happens, keep both files and check the fields in the error message. We reproduced
+the original figures on x86-64 Linux with Python 3.12, NumPy 2.5.4 and OpenBLAS. On an Apple silicon
+Mac with the same Python and NumPy versions, two trials differed in the last decimal places.
 
 ## Use your own weights
 

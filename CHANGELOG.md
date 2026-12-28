@@ -1,5 +1,11 @@
 # What's new
 
+## 3.8.0 · Recompute a closed trial
+
+[Replay the registered strategy](docs/panels.md) on its original prices and funding. The optional
+command compares all the published figures and calculates a second result at the higher trading cost.
+It follows the first two sets of market replay rules.
+
 ## 3.7.0 · Run the numerical screen
 
 [Check the two cost levels](docs/calibrate.md) against cash and the daily mix. The optional Python

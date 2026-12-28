@@ -29,8 +29,8 @@ pip install -e '.[test]'
 pytest
 ```
 
-They run offline in under a minute. Keep the commands usable with Python's standard library alone.
-The optional [numerical replay](docs/calibrate.md) uses NumPy for the same array calculations as the desk.
+They run offline in under a minute. Keep the basic commands usable with Python's standard library alone.
+The optional [numerical screen](docs/calibrate.md) and [strategy replay](docs/panels.md) use NumPy.
 
 ## How a change gets in
 

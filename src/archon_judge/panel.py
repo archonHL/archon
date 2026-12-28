@@ -53,32 +53,35 @@ def _read(bundle, key, paper):
     return data
 
 
-def _fees(data, count):
+def _inputs(data, count):
     """Find the side charges in the field stream. Each header includes its own payload length."""
     prefix = b'archon-panel-inputs-v1\0'
     if not data.startswith(prefix):
         raise ValueError('unknown market inputs')
-    at, fees, fixed = len(prefix), None, True
+    at, fields, fixed = len(prefix), {}, True
     while at < len(data):
         stop = data.index(b'\0', at)
         name, encoding, *shape, size = json.loads(data[at:stop])
         at = stop + 1
         if type(size) is not int or not 0 <= size <= len(data) - at:
             raise ValueError('bad field size')
+        if not isinstance(name, str) or name in fields:
+            raise ValueError('repeated or invalid market input')
+        fields[name] = encoding, shape, memoryview(data)[at:at + size]
         if name == 'extra_fee_bps':
-            if fees is not None or encoding != 'f8le' or shape != [[count]] or size != count * 8:
+            if encoding != 'f8le' or shape != [[count]] or size != count * 8:
                 raise ValueError('expected one charge per market')
             fees = struct.unpack_from(f'<{count}d', data, at)
         elif name.startswith(('dated_fees', 'known_fees')) and data[at:at + size] != b'null':
             fixed = False
         at += size
-    if fees is None:
+    if 'extra_fee_bps' not in fields:
         raise ValueError('no trading charges in the market inputs')
-    return fees, fixed
+    return fields, fees, fixed
 
 
-def verify(timeline: dict, path: Path, targets: dict | None = None) -> dict:
-    """Compare with a trusted single-trial timeline, then optionally replay the reader's weights."""
+def verify(timeline: dict, path: Path, targets: dict | None = None, *, procedure: bool = False) -> dict:
+    """Authenticate the two streams once for both the reader's book and the original trial."""
     try:
         opened, closed, start, end, written = _trial(timeline)
         paper = closed['paper']
@@ -103,7 +106,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None) -> dict:
         if (any(a >= b for a, b in zip(times, times[1:])) or times[-1] > written
                 or type(paper['bars']) is not int or last - first != paper['bars']):
             raise ValueError('the trial dates do not match the market clock')
-        fees, fixed = _fees(inputs, width)
+        fields, fees, fixed = _inputs(inputs, width)
     except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, struct.error, IndexError, TypeError,
             KeyError, AttributeError) as exc:
         raise ValueError('expected a closed trial and its complete market archive') from exc
@@ -111,6 +114,16 @@ def verify(timeline: dict, path: Path, targets: dict | None = None) -> dict:
               'first_close_utc': paper['first_close_utc'], 'last_close_utc': paper['last_close_utc'],
               'bars': last - first, 'record_lines': 2 if 'line' in closed else 0,
               'procedure_verified': 'procedure' in timeline}
+    if procedure:
+        if len(timeline['records']) != 2 or not result['record_lines'] or not result['procedure_verified']:
+            raise ValueError('replay needs both original lines and the published strategy')
+        try:
+            from . import market
+        except ModuleNotFoundError as exc:
+            if exc.name == 'numpy':
+                raise ValueError('install the replay extra to run a strategy') from exc
+            raise
+        result['replay'] = market.recompute(opened, paper, timeline['procedure'], header, data, at, count, fields)
     if targets is None:
         return result
     if not fixed:
