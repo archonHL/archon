@@ -138,6 +138,20 @@ class _Incoming:
         if row and (cols := np.flatnonzero(before != after)).size:
             self.changes[row] = cols, before[cols]
 
+    def record_rows(self, rows: np.ndarray, before: np.ndarray, held: np.ndarray) -> None:
+        """Store one block of changes after the opening close, in row and market order."""
+        changed = before != held[rows]
+        # Both selections visit the same cells in row-major order. Keep only changed cells.
+        cols = np.flatnonzero(changed)
+        cols %= before.shape[1]
+        weights = before[changed]
+        left = 0
+        for row, count in zip(rows.tolist(), changed.sum(axis=1).tolist(), strict=True):
+            if count:
+                right = left + count
+                self.changes[row] = cols[left:right], weights[left:right]
+                left = right
+
     def at(self, row: int, after: np.ndarray) -> np.ndarray:
         if row not in self.changes:
             return after
@@ -272,12 +286,17 @@ def equal_book(panel: Panel, X: np.ndarray | None, i0: int, i1: int, members: np
             if paid is not None:
                 moves[paid[cols] - 1] = True
             r = np.flatnonzero(moves & (total[1:, 0] > 0)) + 1
-            # A surviving long follows its sleeve. A short keeps its entry quantity.
-            before = np.where(xs[r - 1] < 0, notional[r - 1] * P[r] / P[r - 1], xs[r - 1] * values[r])
-            if paid is not None:
-                before[paid[None, :] == r[:, None]] = 0
-            for row, weights in zip(r.tolist(), np.where(values[r] > 0, before, 0.) / total[r]):
-                incoming.record(row, weights, held[row])
+            # Bound the temporary matrices to 8,192 cells or one whole close.
+            block = max(1, 8192 // len(members))
+            for start in range(0, len(r), block):
+                rows = r[start:start + block]
+                # A surviving long follows its sleeve. A short keeps its entry quantity.
+                before = np.where(xs[rows - 1] < 0, notional[rows - 1] * P[rows] / P[rows - 1],
+                                  xs[rows - 1] * values[rows])
+                if paid is not None:
+                    before[paid[None, :] == rows[:, None]] = 0
+                before = np.where(values[rows] > 0, before, 0.) / total[rows]
+                incoming.record_rows(rows, before, held)
     return values.mean(axis=1)
 
 

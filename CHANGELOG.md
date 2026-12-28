@@ -1,5 +1,11 @@
 # What's new
 
+## 3.24.0 · Replay changes in holdings together
+
+The reader can now check several closes at once when it calculates how much an equal-weight
+portfolio traded. It keeps each market’s weight before the trade so fees still apply to the
+same changes in holdings.
+
 ## 3.23.0 · Check a one-bar delay
 
 The [reader](docs/panels.md) can now replay all five supported rule 5 strategies with a one-bar
