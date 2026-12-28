@@ -581,8 +581,10 @@ def check_submission(row: dict, seen: set, earlier=()) -> None:
             raise RecordError('outside attempts need a sealed submission')
         return
     alias, digest, stamp = row.get('submitter'), row.get('commitment'), row.get('written_utc')
-    if (store not in OUTSIDE or set(row) != {'kind', 'seq', 'prev_sha256', 'written_utc',
-                                            'store', 'submitter', 'commitment'}
+    fields = {'kind', 'seq', 'prev_sha256', 'written_utc', 'store', 'submitter', 'commitment'}
+    if row.get('archived') is True:
+        fields.add('archived')
+    if (store not in OUTSIDE or set(row) != fields
             or not isinstance(stamp, str) or not stamp.endswith(('Z', '+00:00'))
             or not isinstance(alias, str) or not re.fullmatch('[0-9a-f]{32}', alias)
             or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest)):

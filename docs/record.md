@@ -168,17 +168,20 @@ in the closing line. Repeating the strategy's trades takes its definition and se
 The reader can count outside attempts in a supplied record. There is no submission service yet.
 
 A `submission` line combines registration and counting. It records one try before testing starts,
-even if the test never returns. Beside the four chain fields it takes exactly three fields.
+even if the test never returns. Beside the four chain fields, each line has these fields.
 
 | Field | Meaning |
 | --- | --- |
 | `store` | `public` for a procedure or `public-book` for a portfolio |
 | `submitter` | A public alias of 32 lowercase hexadecimal characters |
 | `commitment` | The fingerprint of the salt and body, 64 lowercase hexadecimal characters |
+| `archived` | Always `true` on new receipts. Earlier lines omit this field |
 
 Use whole UTC seconds for `written_utc`, ending in `Z` or `+00:00`. Keep the wallet, salt, strategy
 and settings off this line. A second copy of the same commitment fails even on the other track.
-The two counts stay separate from each other and from the desk's trials.
+The two counts stay separate from each other and from the desk's trials. The archive marker
+means the writer must keep a private copy for later verification. A reader of the line alone
+cannot check that copy.
 
 `record.check` returns totals in `neff`. When a record contains sealed attempts, it also returns
 `submissions` with counts by track and alias. Those counts describe the supplied lines. They cannot

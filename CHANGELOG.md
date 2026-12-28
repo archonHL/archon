@@ -1,5 +1,11 @@
 # What's new
 
+## 3.29.0 · Read sealed receipts with a private archive
+
+The [record reader](docs/record.md#sealed-attempts) recognizes the archive marker on new
+outside attempts. Earlier receipts still count. The line reveals neither the salt nor the
+submitted strategy.
+
 ## 3.28.1 · Replay low-volatility choices faster
 
 When several markets compete for a free position, the reader now measures their price
