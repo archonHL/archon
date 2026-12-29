@@ -48,13 +48,13 @@ def _book_input(proc, params, a, memo, fee):
     )
 
 
-def _parts(proc, panel, fee, memo):
+def _parts(proc, panel, fee, memo, *, settle):
     parts, picks = {}, {}
     for name, child in proc.sleeves:
         cut = first_row(child, panel)
         own = from_row(panel, cut)
         sub = {'replay_version': memo['replay_version'], 'paths': memo.setdefault(('paths', cut), {})}
-        result = _select(child, own, fee, sub)
+        result = _select(child, own, fee, sub, settle=settle)
         tested = result['wins'][result['first'] :]
         start = tested[0][0]
         at = np.concatenate([own.grid[start : start + 1], *(own.grid[a + 1 : b + 1] for a, b, _ in tested)])
@@ -65,20 +65,20 @@ def _parts(proc, panel, fee, memo):
             history = lr[days <= own.grid[a]]
             current = _book_input(child, params, a, sub, fee)
             parts[name][cut + a] = market._sleeve_part(
-                current, params, own, a, b, mem, fee, sub, history, settle=bool(proc.replay and proc.gates), segment=seg
+                current, params, own, a, b, mem, fee, sub, history, settle=settle, segment=seg
             )
             picks.setdefault(cut + a, {})[name] = _picked(child, params, a, sub, fee)
     memo['parts', fee], memo['picks', fee] = parts, picks
     return parts
 
 
-def _select(proc, panel, fee, memo):
+def _select(proc, panel, fee, memo, *, settle=False):
     wins = market._halves(proc, panel)
     if not wins:
         raise StandardError("no market in the store is past the procedure's warm-up")
     g = panel.grid
     if proc.sleeves:
-        parts = _parts(proc, panel, fee, memo)
+        parts = _parts(proc, panel, fee, memo, settle=settle or bool(proc.replay and proc.gates))
         wins = [w for w in wins if all(w[0] in parts[n] for n, _ in proc.sleeves)]
         first = 0 if wins else None
     else:
@@ -300,7 +300,7 @@ def selected(proc: Procedure, panel: Panel, version: int, opened: dict, screen: 
         return result
     candidates = [()]
     if version == market.stores.NEW_REPLAY:
-        named = proc.markets + tuple(name for _, child in proc.sleeves for name in child.markets)
+        named = tuple(name for leaf in market.leaves(proc) for name in leaf.markets)
         candidates = [named]
         # The original store can also contain markets that never traded, even outside the strategy.
         # Try those empty columns together. Never guess subsets or include a later price.

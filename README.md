@@ -119,7 +119,8 @@ The other, `examples/steady.csv`, made less than half as much, and it passes. [T
 
 Have weights and prices instead of daily returns? [Replay the portfolio](docs/book.md) and see its
 value at each close after trading fees and funding. You can also [use the prices of a closed
-trial](docs/panels.md) and check them against its record. With the original strategy and the optional
+trial](docs/panels.md) and check them against its record. For a rule 5 trial, you can replay a
+portfolio that holds other portfolios at the same interval. With the original strategy and the optional
 NumPy tools, [recompute the published result](docs/panels.md#recompute-the-published-result),
 [test the settings on earlier prices](docs/panels.md#test-the-settings-on-earlier-prices) or
 [score the history](docs/panels.md#score-the-history) against Bitcoin, the S&P 500 and cash.

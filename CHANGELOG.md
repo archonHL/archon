@@ -1,5 +1,12 @@
 # What's new
 
+## 3.55.0 · Replay a portfolio inside another portfolio
+
+For a closed rule 5 trial, the reader now follows a portfolio that holds
+another portfolio. Both must use the same bar interval. If a loss and a
+sale happen at the same close, the reader uses the surviving holdings
+before that close's orders at both levels.
+
 ## 3.54.0 · Check a post against a saved reply
 
 If you saved a reply when posting a target, use `receipt --post-reply`

@@ -136,7 +136,11 @@ Each part of a portfolio can use a different set of classes.
 
 A portfolio can combine these strategies at the same interval. Each part, called a sleeve,
 uses rule 5. The portfolio can apply `btc_sma`, `btc_fall` or both to all its holdings.
-A portfolio cannot hold another portfolio.
+One sleeve can itself hold several strategies. For example, a four-hour portfolio
+can hold a four-hour strategy alongside a portfolio of two four-hour strategies.
+Those inner strategies cannot hold more portfolios. Each portfolio applies its own
+filters. If a loss triggers an exit, the reader uses the holdings that survived
+before any new orders at that close.
 The closing line must confirm the market archive. At a rebalance, a sleeve with a holding
 that cannot trade keeps its capital. The reader charges only the transfers that can execute.
 Money assigned to a liquidated sleeve stays in cash until its next book.

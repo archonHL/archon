@@ -231,10 +231,11 @@ def members_at(proc: Procedure, panel: Panel, i0: int, later: bool = True) -> np
     return out
 
 
-def first_row(proc: Procedure, panel: Panel) -> int:
-    def leaves(p: Procedure) -> list[Procedure]:
-        return [leaf for _, s in p.sleeves for leaf in leaves(s)] if p.sleeves else [p]
+def leaves(proc: Procedure) -> list[Procedure]:
+    return [leaf for _, child in proc.sleeves for leaf in leaves(child)] if proc.sleeves else [proc]
 
+
+def first_row(proc: Procedure, panel: Panel) -> int:
     try:
         held = np.logical_or.reduce([universe(leaf, panel) for leaf in leaves(proc)])
     except StandardError:
@@ -307,7 +308,7 @@ def window_book(
     if proc.tranches:
         return tranched(proc, params, panel, i0, i1, members, fee, memo, held)
     if proc.sleeves and proc.gates:
-        return gated(proc, params, panel, i0, i1, members, fee, memo, held)
+        return gated(proc, params, panel, i0, i1, members, fee, memo, held, incoming=incoming)
     if 'top_per_side' in proc.construction:
         return concentrated(proc, params, panel, i0, i1, members, fee, memo, held, incoming=incoming)
     if 'book_vol_pct' in proc.construction:
@@ -344,6 +345,8 @@ def gated(
     fee: float,
     memo: dict,
     held: np.ndarray | None = None,
+    *,
+    incoming: _Incoming | None = None,
 ) -> np.ndarray:
     if 'book_open' not in memo:  # no window or cost changes it
         memo['book_open'] = gate_open(proc, panel, members)[:, 0] > 0
@@ -378,6 +381,10 @@ def gated(
                 equity *= 1 - _charge(np.abs(into), fees)
         if held is not None:
             held[r] = H[r] if open_next else 0.0
+            if incoming is not None:
+                if open_now and r in settled.losses:
+                    incoming.losses.add(r)
+                incoming.record(r, settled.at(r, H[r]) if open_now else flat, held[r])
         open_now = open_next
         if r == len(C) - 1:
             break
@@ -410,6 +417,7 @@ def portfolio(
     if incoming is not None:
         settled = [parts[n][3] for n in names]
         incoming.losses.update(r for rows in settled for r in rows.losses)
+        changed = {r for rows in settled for r in rows.changes}
     gross = np.array([p.trade_gross for _, p in proc.sleeves])
     target = params['target_vol_pct'] / 100
     g = panel.grid
@@ -430,14 +438,13 @@ def portfolio(
             mark = r
         rebalance = _due(panel, t, i0, c['rebalance'])
         before = None
-        if incoming is not None and r in incoming.losses:
-            # Use surviving balances before this close's orders, including component fees and funding.
-            if rebalance or any(r in rows.changes for rows in settled):
-                prior = H[:, r].copy()
-                for j, rows in enumerate(settled):
-                    if r in rows.changes:
-                        prior[j] = rows.at(r, parts[names[j]][1][r])[members]
-                before = V @ prior / equity
+        if r and incoming is not None and (rebalance or r in changed):
+            # A loss in a sibling can make the parent gate need these pre-trade balances.
+            prior = H[:, r].copy()
+            for j, rows in enumerate(settled):
+                if r in rows.changes:
+                    prior[j] = rows.at(r, parts[names[j]][1][r])[members]
+            before = V @ prior / equity
         if rebalance:
             a, k = _sleeve_allocation(days, c, target)
             full_gross = float(a @ gross)
@@ -869,16 +876,18 @@ def _spans(one, panel, i0, i1):
     return [(w0, min(w1, i1)) for w0, w1 in wins[first:]]
 
 
-def _started(proc, panel, i0, i1, fee, memo):
+def _started(proc, panel, i0, i1, fee, memo, *, settle=False):
     from .fit import _priced_book
 
+    settle = settle or bool(proc.replay and proc.gates)
     out = {}
     for name, sleeve in proc.sleeves:
         sub = {'paths': memo.setdefault('paths', {}), 'replay_version': memo['replay_version']}
 
         def prepare(a, b):
             if sleeve.sleeves:
-                sub['parts', fee] = {n: {a: part} for n, part in _started(sleeve, panel, a, b, fee, sub).items()}
+                nested = _started(sleeve, panel, a, b, fee, sub, settle=settle)
+                sub['parts', fee] = {n: {a: part} for n, part in nested.items()}
             return members_at(sleeve, panel, a)
 
         segs, at = [], []
@@ -889,8 +898,7 @@ def _started(proc, panel, i0, i1, fee, memo):
             at.append(panel.grid[w0 + bool(at) : end + 1])
         days = daily_log(np.concatenate(at), chain(segs))[0] if segs else np.zeros(0)
         mem = prepare(i0, i1)
-        out[name] = _sleeve_part(sleeve, sleeve.grid[0], panel, i0, i1, mem, fee, sub, days,
-                                 settle=bool(proc.replay and proc.gates))
+        out[name] = _sleeve_part(sleeve, sleeve.grid[0], panel, i0, i1, mem, fee, sub, days, settle=settle)
     return out
 
 
