@@ -140,6 +140,17 @@ The closing line must confirm the market archive. At a rebalance, a sleeve with 
 that cannot trade keeps its capital. The reader charges only the transfers that can execute.
 Money assigned to a liquidated sleeve stays in cash until its next book.
 
+The registration can divide a long strategy or a whole portfolio into equal
+groups called `tranches`. With four-hour bars and three groups, all three
+start with the same target. Then one group updates every four hours, so
+each group takes a turn every twelve hours. The others keep their holdings
+as prices move. Fees, funding and forced payouts still apply. Each group's
+share of the total changes with its value.
+
+This schedule requires a confirmed rule 5 archive. The number of groups
+must divide the number of bars in a UTC day. It applies to the whole
+portfolio. Its sleeves cannot have schedules of their own.
+
 With `top_per_side`, the portfolio keeps the largest target weights on each side.
 Ties follow market order. The selected positions share the original exposure on
 that side in proportion to their weights, up to 100% each. A holding that cannot

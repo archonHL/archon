@@ -304,6 +304,8 @@ def window_book(
     *,
     incoming: _Incoming | None = None,
 ) -> np.ndarray:
+    if proc.tranches:
+        return tranched(proc, params, panel, i0, i1, members, fee, memo, held)
     if proc.sleeves and proc.gates:
         return gated(proc, params, panel, i0, i1, members, fee, memo, held)
     if 'top_per_side' in proc.construction:
@@ -1020,7 +1022,8 @@ def registered(opened, closed, doc, header, data, at, rows, fields, execution):
     if proc.hash != opened['procedure_hash']:
         raise ValueError('the reconstructed strategy differs from its registration')
     if (proc.replay and closed.get('market_archive') is not True
-            and (proc.sleeves or proc.family in ('flush', 'residual', 'listing') or 'book_vol_pct' in proc.construction
+            and (proc.tranches or proc.sleeves or proc.family in ('flush', 'residual', 'listing')
+                 or 'book_vol_pct' in proc.construction
                  or proc.construction['kind'] == 'inverse_vol'
                  or header[0] == record.HYPERLIQUID_ALL
                  or any(g['kind'] == 'funding' for g in proc.gates))):
@@ -1685,6 +1688,58 @@ def traded_to(panel: Panel, W: np.ndarray | Callable, i0: int, i1: int, members:
             return np.array(out + [0.0] * (i1 - t))
         out.append(equity)
     return np.array(out) if run is None else run.end(out, held, incoming)
+
+
+def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, members: np.ndarray, fee: float, memo: dict, held: np.ndarray | None=None) -> np.ndarray:
+    K, rows = (proc.tranches, i1 - i0 + 1)
+    whole = proc.untranched
+    H = np.zeros((rows, len(members)))
+    window_book(whole, params, panel, i0, i1, members, fee, memo, H)
+    squeeze, lim = (1 + whole.limits['squeeze_pct'] / 100, proc.limits)
+    most, short_cap = (min(lim['max_gross'], MAX_LEVERAGE), lim['short_cap'])
+    P, F = (panel.close[i0:i1 + 1, members], panel.funding[i0:i1, members])
+    ret = np.nan_to_num(P[1:] / P[:-1] - 1)
+    turn = panel.grid[i0:i1 + 1] // stores.width_ms(proc.interval) % K
+    fees = panel.fees(fee, members, proc.costs, i0)
+    h, entry, equity, out = (np.zeros((K, len(members))), np.zeros((K, len(members))), np.full(K, 1 / K), [1.0])
+    for r in range(rows):
+        targets = h.copy()
+        targets[turn[r] if r else slice(None)] = H[r]
+        with np.errstate(invalid='ignore'):
+            squeezed = (h < 0) & (targets < 0) & (P[r] >= squeeze * entry)
+        if panel.trading is not None:
+            squeezed |= ~panel.trading[i0 + r, members]
+        targets[squeezed] = 0.0
+        np.maximum(targets, -short_cap, out=targets)
+        gross = np.abs(targets).sum(axis=1)
+        over = gross > most
+        targets[over] *= (most / gross[over])[:, None]
+        live = None if panel.observed is None else panel.observed[i0 + r, members]
+        trade = equity > 0
+        if r and live is None:
+            changed = (targets != h).any(axis=1)
+            changed[turn[r]] = True
+            trade &= changed
+        for q in np.flatnonzero(trade):
+            target, remaining = _weight_trade(panel, targets[q], h[q], fees, live=live, limit=most)
+            equity[q] *= remaining
+            entry[q] = np.where((target < 0) & (h[q] >= 0), P[r], entry[q])
+            h[q] = target
+        if held is not None:
+            total = equity.sum()
+            held[r] = equity @ h / total if total > 0 else 0.0
+        if r == rows - 1:
+            break
+        settled = panel.settled(i0 + r + 1, members)
+        for q in range(K):
+            if equity[q] > 0:
+                if panel.strict:
+                    panel.require_valued(i0 + r, members[h[q] != 0])
+                h[q], equity[q] = _drift(h[q], equity[q], ret[r], F[r], P, r, entry[q], settled=settled)
+            if equity[q] <= 0:
+                h[q], equity[q] = (0.0, 0.0)
+        out.append(float(equity.sum()))
+    return np.array(out)
 
 
 def exposure_path(closes: Sequence[float], *, n: int, trail_pct: float, start: int) -> list[float]:

@@ -1,5 +1,11 @@
 # What's new
 
+## 3.53.0 · Replay staggered decisions
+
+A closed long strategy can divide its capital into groups that take turns
+trading. The reader checks their combined holdings at every close using
+the registered schedule and the confirmed rule 5 market archive.
+
 ## 3.52.0 · Replay daily listings and withdrawn strategies
 
 Use a confirmed daily market archive to check a long strategy that buys

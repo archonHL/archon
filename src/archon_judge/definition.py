@@ -141,9 +141,7 @@ class Procedure:
     replay: int = 0
 
     def __post_init__(self):
-        if self.store not in ('', record.HYPERLIQUID) or any(
-            type(v) is not int or v != 0 for v in (self.tranches, self.costs)
-        ):
+        if self.store not in ('', record.HYPERLIQUID) or type(self.costs) is not int or self.costs != 0:
             raise ProcedureError('unsupported market or cost model')
         if type(self.replay) is not int or self.replay not in (0, stores.NEW_REPLAY) or any(
             child.replay != self.replay for _, child in self.sleeves
@@ -213,6 +211,10 @@ class Procedure:
         named = {'kind', *CONSTRUCTIONS.get(kind, ())}
         if self.interval not in ('1h', '2h', '4h', '1d') or any(p.interval != self.interval for _, p in self.sleeves):
             raise ProcedureError('unsupported bar clock')
+        if not _count(self.tranches) or self.tranches and not (
+            self.replay and self.tranches >= 2 and int(stores.bars_per_day(self.interval)) % self.tranches == 0
+        ):
+            raise ProcedureError('tranches must split the bars per day into at least two equal groups on replay 5')
         optional = {'halflife_days'} if 'vol_days' in named else {'rank_ties'} if kind == 'legs' else set()
         optional.add('book_vol_pct')
         if kind == 'sleeves':
@@ -348,6 +350,8 @@ class Procedure:
             raise ProcedureError('a portfolio names no markets, liquid, lag, shorts, classes or store: its sleeves do')
         if any(g['kind'] not in ('btc_sma', 'btc_fall') for g in self.gates):
             raise ProcedureError('unsupported portfolio gate')
+        if any(p.tranches for p in procs):
+            raise ProcedureError('only the whole portfolio can have tranches')
         if self.warmup_days != max(p.warmup_days for p in procs):
             raise ProcedureError("a portfolio's warmup_days is its longest sleeve's")
         if (self.sides == 'long_short') != any(p.sides == 'long_short' for p in procs):
@@ -372,6 +376,10 @@ class Procedure:
         return self.construction.get('max_gross', 1.0)
 
     @property
+    def untranched(self):
+        return replace(self, tranches=0)
+
+    @property
     def unscaled(self):
         return replace(self, construction={k: v for k, v in self.construction.items() if k != 'book_vol_pct'})
 
@@ -381,6 +389,8 @@ class Procedure:
 
     @property
     def limits(self):
+        if self.tranches:
+            return {**self.untranched.limits, 'short_cap': 0.0}  # Only long books can use tranches here.
         if 'top_per_side' in self.construction:
             return self.unconcentrated.limits
         if 'book_vol_pct' in self.construction:
