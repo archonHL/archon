@@ -136,6 +136,8 @@ def _replay_receipt(opened, closed, report, posts):
             or any(bar['ms'] != start + i * width for i, bar in enumerate(bars))
             or any(not issued <= post['ms'] < end for post in log['posts'])):
         raise RecordError('the closes or posts do not fit the recorded trial')
+    if 'markets' in closed['body'] and any('tradable' not in bar for bar in bars):
+        raise RecordError('a named book needs trading flags at every close')
     fees = [windows.HIP3_EXTRA_FEE_BPS if ':' in name else 0 for name in names]
     replay = book.replay(dict(markets=names, extra_fee_bps=fees, bars=bars, posts=log['posts']), require_valued=True)
     if fingerprint(result['curves']) != fingerprint(replay['curves']):

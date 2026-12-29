@@ -177,6 +177,9 @@ def test_receipt_checks_the_lines_it_can_see_and_the_reveal(tmp_path, capsys):
     assert replay['verified_closes'] == len(bars) and replay['verified_posts'] == 2 and replay['through_line'] == 5
     assert replay['unverified'] == ['wallet_signature', 'post_signatures', 'arrival_times', 'market_data']
     payload, raw = report.read_bytes(), log.read_bytes()
+    named = dict(json.loads(closed['line']), body={'interval': '4h', 'markets': posts['markets']})
+    with pytest.raises(record.RecordError, match='trading flags'):
+        record._replay_receipt(json.loads(opened['line']), named, payload, raw)
     for a, b in ((None, raw), (payload, None), (payload + b' ', raw), (payload, raw + b' ')):
         with pytest.raises(record.RecordError):
             record.verify_receipt(page, report=a, posts=b)

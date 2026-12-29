@@ -266,8 +266,10 @@ for weights, prices, funding and settlements.
 
 A post can arrive from the time the opening line was written up to, but excluding,
 the end. It can first trade at a later close. Missing posts leave the last target
-in place. The reader takes the interval from the reveal and checks the market order
-if the entry names its markets. A market with a venue prefix such as `xyz:` pays
+in place. The reader takes the interval from the reveal. When the entry names
+its markets, the reader checks their order and requires a `tradable` flag for
+each market at every close, including the first and last. Earlier entries
+without market names can omit the flags. A market with a venue prefix such as `xyz:` pays
 the [extra fee](standard.md#costs). The last close must value all open positions.
 
 `verified_closes` and `verified_posts` count the inputs that reproduced both curves.

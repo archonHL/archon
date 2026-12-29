@@ -1,5 +1,11 @@
 # What's new
 
+## 3.43.1 · Check trading flags throughout the book
+
+For a book registered with market names, `receipt` now refuses a report
+that omits trading flags at any close. Earlier registrations without a list
+of markets still accept reports without those flags.
+
 ## 3.43.0 · Replay positions sized by volatility
 
 Rule 5 now uses the desk's calculation for volatility targets, both across
