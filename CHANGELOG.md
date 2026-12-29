@@ -1,5 +1,12 @@
 # What's new
 
+## 3.51.0 · Compare ten price calculations
+
+`archon-judge speed` now checks purchases after a selloff, buying in steps
+and weekly residual rankings. It compares all 1,920 signals in the example
+before reporting a time. With less than 30 days of history, the selloff rule
+now waits for the full price history it needs.
+
 ## 3.50.0 · Replay three more long-only strategies
 
 A confirmed Rule 5 archive now supports three more strategies. For `flush`,

@@ -96,23 +96,33 @@ def _panel_fixture():
 
 def panel_reference(proc, params, data):
     """Raw long price signals, before eligibility filters, execution and costs."""
-    if proc.family == 'xsmom':
-        return market.xs_exposure(proc, params, data, 0, len(data.grid) - 1, np.arange(len(data.names)))
+    if proc.family in ('xsmom', 'residual'):
+        rule = market.xs_exposure if proc.family == 'xsmom' else market.residual_exposure
+        return rule(proc, params, data, 0, len(data.grid) - 1, np.arange(len(data.names)))
     return market.RULES.get(proc.family, market.market_exposure)(proc, params, data)
 
 
 def _panel_time(panel, candidate, repeats):
     # These examples read aligned closes. Reversing prices cannot stand in for a short burst.
-    examples = [('burst', dict(k=1.25, hold=3, z_days=5, trigger=t)) for t in ('own', 'btc', 'either')]
-    examples.extend([('hold', dict(n=3)), ('breakout-trail', dict(n=6, trail_pct=5.)),
-                     ('revert', dict(stretch='z', scope='relative', n=6, entry=.75, exit=.25, hold=4)),
-                     ('xsmom', dict(days=5, top=1, gate_days=0))])
-    warm_days = 7
+    equal = dict(kind='equal')
+    slots = dict(kind='slots', slots=1, rank='strength', rank_days=5)
+    inverse = dict(kind='inverse_vol', vol_days=4, rebalance='day')
+    # Include sizing, warm-up and replay version in the fingerprint of the timed inputs.
+    examples = [('burst', dict(k=1.25, hold=3, z_days=5, trigger=t), equal, 7, 0) for t in ('own', 'btc', 'either')]
+    examples.extend([
+        ('hold', dict(n=3), equal, 7, 0),
+        ('breakout-trail', dict(n=6, trail_pct=5.), equal, 7, 5),
+        ('revert', dict(stretch='z', scope='relative', n=6, entry=.75, exit=.25, hold=4), equal, 7, 0),
+        ('xsmom', dict(days=5, top=1, gate_days=0), slots, 7, 5),
+        ('flush', dict(bars=1, fall_pct=4, drop_pct=9, hold=3), slots, 32, 5),
+        ('dips', dict(n=2), inverse, 8, 5),
+        ('residual', dict(days=5, factor='universe', score='cum', trade='revert', q=.5), slots, 7, 5),
+    ])
     rows, cols = panel.close.shape
     if not rows or not cols or len(panel.names) != cols or panel.names.count('BTC') != 1:
         raise ValueError('the panel needs aligned markets including BTC')
     names = tuple('BTC' if name == 'BTC' else str(i) for i, name in enumerate(panel.names))
-    digest = hashlib.sha256(json.dumps([examples, warm_days, panel.interval, names, rows]).encode())
+    digest = hashlib.sha256(json.dumps([examples, panel.interval, names, rows]).encode())
     # Copy only what the price rules need. Use new views of immutable bytes for every call.
     inputs = {}
     for key, kind, shape in (('grid', '<i8', (rows,)), ('close', '<f8', (rows, cols)), ('first', '<i8', (cols,)),
@@ -132,10 +142,9 @@ def _panel_time(panel, candidate, repeats):
         inputs[key] = np.frombuffer(raw, dtype=kind).reshape(shape)
 
     def run(function, cases):
-        for name, params in cases:
-            allocation = dict(kind='slots', slots=1, rank='strength', rank_days=5) if name == 'xsmom' else {'kind': 'equal'}
-            proc = market.Procedure(name, panel.interval, (params.copy(),), 'calmar', allocation, warm_days, 'long',
-                                    replay=5 if name in ('breakout-trail', 'xsmom') else 0)
+        for name, params, allocation, warm_days, replay in cases:
+            proc = market.Procedure(name, panel.interval, (params.copy(),), 'calmar', allocation.copy(), warm_days,
+                                    'long', replay=replay)
             data = SimpleNamespace(names=names, venue='hyperliquid',
                                    **{k: None if v is None else v.view() for k, v in inputs.items()})
             result = np.asarray(function(proc, params.copy(), data))

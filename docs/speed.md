@@ -15,11 +15,12 @@ The single-market example (`fixture`) covers 33,616 decisions. It includes repea
 one floating point step. Each of four rules runs on each series and its negative. The negative
 series tests the same calculation used for the short side. The example reads no account or network.
 
-The separate `panel_fixture` times seven long calculations on the same 64 closes across three
+The separate `panel_fixture` times ten long calculations on the same 64 closes across three
 markets. A burst can follow the market itself, Bitcoin or either. The comparison also includes
-a trailing breakout, a hold, mean reversion relative to the other markets and a weekly momentum
-ranking. It checks all 1,344 values, including
-zeros before a market is ready. The inputs include a later listing, a missing trade, a delayed
+a trailing breakout, a hold, mean reversion relative to the other markets, weekly momentum,
+buys after a selloff (`flush`), stepped purchases (`dips`) and weekly rankings after accounting
+for the average market move (`residual`). It checks all 1,920 values, including zeros before
+a market is ready and fractional purchases. The inputs include a later listing, a missing trade, a delayed
 funding start and a market that stops trading. The results are raw signals before any filters,
 orders or charges.
 

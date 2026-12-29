@@ -191,12 +191,12 @@ def flush_exposure(proc: Procedure, params: dict, panel: Panel) -> np.ndarray:
     def moved(bars: int) -> np.ndarray:
         """Each market's percent move over the ``bars`` bars to each close, NaN without both closes."""
         out = np.full((T, M), np.nan)
-        both = live[bars:] & live[:T - bars]
-        out[bars:][both] = (panel.close[bars:][both] / panel.close[:T - bars][both] - 1) * 100
+        both = live[bars:] & live[:-bars]
+        out[bars:][both] = (panel.close[bars:][both] / panel.close[:-bars][both] - 1) * 100
         return out
     fell, day = moved(params['bars']), _bars(1, proc.interval)
     rose = np.full((T, M), np.nan)
-    rose[day:] = moved(_bars(FLUSH_RISE_DAYS, proc.interval))[:T - day]
+    rose[day:] = moved(_bars(FLUSH_RISE_DAYS, proc.interval))[:-day]
     mine = fell[:, universe(proc, panel)]
     counted = np.isfinite(mine).sum(axis=1)
     average = np.divide(np.nansum(mine, axis=1), counted, out=np.zeros(T), where=counted > 0)
