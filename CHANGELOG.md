@@ -1,5 +1,11 @@
 # What's new
 
+## 3.47.0 · Replay a portfolio's largest positions
+
+An archived Rule 5 portfolio can now use `top_per_side`. For example, a value of
+two keeps the two largest target weights on each side. The replay keeps frozen
+holdings and charges for the trades that can go through.
+
 ## 3.46.1 · Check links between published lines
 
 `panel` now rejects a close that contradicts the preceding opening.

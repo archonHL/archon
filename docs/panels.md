@@ -114,6 +114,11 @@ The closing line must confirm the market archive. At a rebalance, a sleeve with 
 that cannot trade keeps its capital. The reader charges only the transfers that can execute.
 Money assigned to a liquidated sleeve stays in cash until its next book.
 
+With `top_per_side`, the portfolio keeps the largest target weights on each side.
+Ties follow market order. The selected positions share the original exposure on
+that side in proportion to their weights, up to 100% each. A holding that cannot
+trade stays in the book even when it falls out of the selection.
+
 The optional `book_vol_pct` setting targets annual volatility for one strategy, one
 sleeve or the whole portfolio. The reader uses the last 60 daily returns
 of the unscaled book to set exposure at the opening of each period and at UTC midnight.

@@ -7,7 +7,7 @@ import math
 from dataclasses import dataclass, field
 from functools import cached_property
 from datetime import datetime, timezone
-from typing import Sequence
+from typing import Callable, Sequence
 
 import numpy as np
 
@@ -310,7 +310,7 @@ def window_book(
     if proc.sleeves and proc.gates:
         return gated(proc, params, panel, i0, i1, members, fee, memo, held)
     if 'top_per_side' in proc.construction:
-        return concentrated(proc, params, panel, i0, i1, members, fee, memo, held)
+        return concentrated(proc, params, panel, i0, i1, members, fee, memo, held, incoming=incoming)
     if 'book_vol_pct' in proc.construction:
         return scaled(proc, params, panel, i0, i1, members, fee, memo, held, incoming=incoming)
     kind = proc.construction['kind']
@@ -756,19 +756,6 @@ def replayed_from(panel: Panel, i0: int) -> int:
     return int(np.searchsorted(panel.grid, panel.grid[i0] - (SCALE_DAYS + 1) * DAY_MS))
 
 
-def top_weights(w: np.ndarray, n: int) -> np.ndarray:
-    """Of one row of weights, on each side only the ``n`` largest by size (ties in column order), rescaled so the
-    side keeps its whole gross, none above 1."""
-    out = np.zeros_like(w)
-    for sign in (1.0, -1.0):
-        side = np.flatnonzero(np.sign(w) == sign)
-        if not len(side):
-            continue
-        keep = side[np.argsort(-np.abs(w[side]), kind='stable')[:n]]
-        out[keep] = np.minimum(np.abs(w[keep]) * np.abs(w[side]).sum() / np.abs(w[keep]).sum(), 1.0) * sign
-    return out
-
-
 def scaled(
     proc: Procedure,
     params: dict,
@@ -814,38 +801,14 @@ def concentrated(
     fee: float,
     memo: dict,
     held: np.ndarray | None = None,
+    *,
+    incoming: _Incoming | None = None,
 ) -> np.ndarray:
     H = np.zeros((i1 - i0 + 1, len(members)))
     window_book(proc.unconcentrated, params, panel, i0, i1, members, fee, memo, H)
     n = proc.construction['top_per_side']
     W = np.array([top_weights(np.where(_trading(panel, members, i0 + r), H[r], 0.0), n) for r in range(len(H))])
-    return traded_to(panel, W, i0, i1, members, fee, held)
-
-
-def traded_to(
-    panel: Panel, W: np.ndarray, i0: int, i1: int, members: np.ndarray, fee: float, held: np.ndarray | None = None
-) -> np.ndarray:
-    P, F = (panel.close[i0 : i1 + 1, members], panel.funding[i0:i1, members])
-    ret = np.nan_to_num(P[1:] / P[:-1] - 1)
-    fees = panel.fees(fee, members)
-    h, entry, equity, out, at = (np.zeros(len(members)), np.zeros(len(members)), 1.0, [1.0], i0)
-    shorting = bool((W < 0).any())
-    for t in range(at, i1 + 1):
-        target = W[t - i0]
-        target, remaining = _weight_trade(panel, target, h, fees)
-        equity *= remaining
-        if shorting:
-            entry = np.where(target < 0, np.where(h >= 0, P[t - i0], entry), 0.0)
-        h = target
-        if held is not None:
-            held[t - i0] = h
-        if t == i1:
-            break
-        h, equity = _drift(h, equity, ret[t - i0], F[t - i0], P, t - i0, entry if shorting else None)
-        if equity <= 0:
-            return np.array(out + [0.0] * (i1 - t))
-        out.append(equity)
-    return np.array(out)
+    return traded_to(panel, W, i0, i1, members, fee, held, costs=proc.costs, incoming=incoming)
 
 
 def _halves(proc: Procedure, panel: Panel, *, include_entry: bool = False) -> list[tuple[int, int, np.ndarray]]:
@@ -1605,6 +1568,68 @@ def _scaled_book(proc, panel, i0, i1, members, fee, C, H, days, private_cash, he
         step = C[r + 1] / C[r] if C[r] > 0 else 0.0
         equity = reserve if private_cash and C[r + 1] == 0 else equity + V * (step - 1)
         V *= step
+        if equity <= 0:
+            return np.array(out + [0.0] * (i1 - t))
+        out.append(equity)
+    return np.array(out) if run is None else run.end(out, held, incoming)
+
+
+def top_weights(w: np.ndarray, n: int) -> np.ndarray:
+    out = np.zeros_like(w)
+    for sign in (1.0, -1.0):
+        side = np.flatnonzero(np.sign(w) == sign)
+        if not len(side):
+            continue
+        keep = side[np.argsort(-np.abs(w[side]), kind='stable')[:n]]
+        out[keep] = np.minimum(np.abs(w[keep]) * np.abs(w[side]).sum() / np.abs(w[keep]).sum(), 1.0) * sign
+    return out
+
+
+def traded_to(panel: Panel, W: np.ndarray | Callable, i0: int, i1: int, members: np.ndarray, fee: float,
+              held: np.ndarray | None = None, *, costs: int | None = None, guard=None,
+              band: float = 0.0, incoming: _Incoming | None = None, run=None) -> np.ndarray:
+    """A book holding the weights ``W`` (one row per boundary i0..i1, one column per member) from each close: every
+    member traded to its weight at every close, the fee on the weight traded, funding on the weight held, shorts
+    liquidated as in every book (``_drift``). ``W`` may work a close's weights out from its row, what the book comes to
+    it holding and the close at which each market it was short until then was entered, 0 for the rest: one liquidated on
+    the way has a price and no weight. ``held`` is what it holds, ``W`` with no ``band``. With a ``band``
+    (a share of the book) a held weight on the side of its target is kept until the target is ``band`` or more away; an
+    entry, an exit or a flip always trades, and kept weights that drift the book above a gross of 1 are scaled
+    back to it."""
+    P, F = panel.close[i0:i1 + 1, members], panel.funding[i0:i1, members]
+    ret = np.nan_to_num(P[1:] / P[:-1] - 1)
+    fees = panel.fees(fee, members, costs, i0)
+    h, entry, equity, out, at = np.zeros(len(members)), np.zeros(len(members)), 1.0, [1.0], i0
+    shorting = callable(W) or bool((W < 0).any())
+    if run is not None and run.state is not None:
+        at, out, (h, entry, equity) = run.at, run.carry(held, incoming), run.state
+    for t in range(at, i1 + 1):
+        if run is not None:
+            run.keep(t, h, entry, equity)
+        target = W(t - i0, h, entry) if callable(W) else W[t - i0]
+        live = None if panel.observed is None else panel.observed[t, members]
+        if guard is not None:
+            target = guard.wants(target, h, entry, P[t - i0], live, row=t)
+        if band:
+            target = np.where((np.sign(target) == np.sign(h)) & (np.abs(target - h) < band), h, target)
+            if (gross := np.abs(target).sum()) > 1:
+                target = target / gross
+        limit = 1.0 if live is None else max(1.0, float(np.abs(target).sum()))
+        target, remaining = _weight_trade(panel, target, h, fees, live=live, limit=limit)
+        equity *= remaining
+        if shorting:
+            entry = np.where(target < 0, np.where(h >= 0, P[t - i0], entry), 0.0)
+        if incoming is not None:
+            incoming.record(t - i0, h, target)
+        h = target
+        if held is not None:
+            held[t - i0] = h
+        if t == i1:
+            break
+        if panel.strict:
+            panel.require_valued(t, members[h != 0])
+        h, equity = _drift(h, equity, ret[t - i0], F[t - i0], P, t - i0, entry if shorting else None, guard,
+                           incoming=incoming, row=t + 1 - i0, settled=panel.settled(t + 1, members))
         if equity <= 0:
             return np.array(out + [0.0] * (i1 - t))
         out.append(equity)
