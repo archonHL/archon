@@ -1,5 +1,11 @@
 # What's new
 
+## 3.54.0 · Check a post against a saved reply
+
+If you saved a reply when posting a target, use `receipt --post-reply`
+with the closed trial's report and log. The reader checks the log up to
+that post and still replays the entire trial at both costs.
+
 ## 3.53.1 · Reuse a portfolio's value at each close
 
 When several short positions open together, the reader adds up the

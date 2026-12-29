@@ -278,6 +278,23 @@ the [extra fee](standard.md#costs). The last close must value all open positions
 The files alone cannot establish who signed, when a post arrived or where the market
 data came from. These remain under `unverified`. A matching replay awards no score.
 
+### Compare a saved reply
+
+If you kept a reply when you posted a target, you can check the log through
+that post after the trial has closed. Supply one reply as a JSON object with
+`ms` and `posts_sha256`.
+
+```sh
+archon-judge receipt timeline --posts posts --report report --post-reply reply
+```
+
+The reader finds the post at that exact millisecond and checks the fingerprint
+of the log through it, including the opening number, commitment and market
+order. It uses [the record's JSON format](#exact-rules) without a final newline.
+`matched_posts` counts the posts covered by the reply. Later posts still enter
+the replay. A match cannot tell you who sent the reply, when you received it
+or whether the writer's clock was accurate.
+
 ### Check the market data
 
 For a completed book that names its markets, supply a separate closed trial's

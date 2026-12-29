@@ -113,7 +113,7 @@ def _receipt_line(item: dict, kind: str) -> dict:
     return row
 
 
-def _replay_receipt(opened, closed, report, posts, *, hold=False, snapshot=None, funding=None):
+def _replay_receipt(opened, closed, report, posts, *, hold=False, snapshot=None, funding=None, post_reply=None):
     """Check the published inputs and the two cost curves, without trusting the report for the clock or fees."""
     if closed['store'] != 'public-book' or not isinstance(posts, bytes) or not isinstance(report, bytes):
         raise RecordError('supply both the report and the post log for a completed public book')
@@ -143,6 +143,14 @@ def _replay_receipt(opened, closed, report, posts, *, hold=False, snapshot=None,
     if fingerprint(result['curves']) != fingerprint(replay['curves']):
         raise RecordError('the reported equity differs from the book replay')
     evidence = dict(verified_closes=len(bars), verified_posts=len(log['posts']))
+    if post_reply is not None:
+        if (not isinstance(post_reply, dict) or post_reply.keys() != {'ms', 'posts_sha256'}
+                or type(post_reply['ms']) is not int):
+            raise RecordError('expected a post reply with its time and log fingerprint')
+        n = next((i for i, post in enumerate(log['posts'], 1) if post['ms'] == post_reply['ms']), 0)
+        if not n or fingerprint(dict(log, posts=log['posts'][:n])) != post_reply['posts_sha256']:
+            raise RecordError('the post reply differs from the log at that time')
+        evidence['matched_posts'] = n
     if hold or snapshot is not None or funding is not None:
         if 'markets' not in closed['body']:
             raise RecordError('the comparison needs markets named in the entry')
@@ -186,7 +194,8 @@ def _links(items, head):
 
 def verify_receipt(timeline: dict, *, history: bytes | None = None,
                    report: bytes | None = None, posts: bytes | None = None, hold: bool = False,
-                   snapshot: tuple[dict, Path] | None = None, funding: dict | None = None) -> dict:
+                   snapshot: tuple[dict, Path] | None = None, funding: dict | None = None,
+                   post_reply: dict | None = None) -> dict:
     """Check the three published lines of one completed outside trial, including any direct links."""
     try:
         if (not isinstance(timeline, dict)
@@ -209,10 +218,11 @@ def verify_receipt(timeline: dict, *, history: bytes | None = None,
         if _submission_time(closed['written_utc']) > datetime.now(timezone.utc):
             raise RecordError('the recorded close is still in the future')
         market_head = None
-        if report is None and posts is None and not hold and snapshot is None and funding is None:
+        if report is None and posts is None and not hold and snapshot is None and funding is None and post_reply is None:
             evidence, pending = {}, ['wallet_signature', 'report', 'posts']
         else:
-            evidence = _replay_receipt(opened, closed, report, posts, hold=hold, snapshot=snapshot, funding=funding)
+            evidence = _replay_receipt(opened, closed, report, posts, hold=hold, snapshot=snapshot,
+                                       funding=funding, post_reply=post_reply)
             if snapshot is not None:
                 # The panel reader checked the market pair. A common head can expose more links.
                 market = [row for row in snapshot[0]['records'] if row['kind'] in ('window-open', 'window-close')]

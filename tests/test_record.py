@@ -172,11 +172,24 @@ def test_receipt_checks_the_lines_it_can_see_and_the_reveal(tmp_path, capsys):
     checked = json.loads(capsys.readouterr().out)
     assert checked['through_line'] == 5 and checked['track_attempts'] == checked['alias_attempts'] == 1
     assert checked['unverified'] == ['wallet_signature', 'report', 'posts']
-    assert main(['receipt', str(timeline), '--record', str(path), '--posts', str(log), '--report', str(report)]) == 0
+    full = ['receipt', str(timeline), '--record', str(path), '--posts', str(log), '--report', str(report)]
+    assert main(full) == 0
+    original = json.loads(capsys.readouterr().out)
+    reply = tmp_path / 'reply'
+    first = dict(ms=start - 1, posts_sha256=record.fingerprint(dict(posts, posts=posts['posts'][:1])))
+    reply.write_text(json.dumps(first))
+    assert main([*full, '--post-reply', str(reply)]) == 0
     replay = json.loads(capsys.readouterr().out)
     assert replay['verified_closes'] == len(bars) and replay['verified_posts'] == 2 and replay['through_line'] == 5
     assert replay['unverified'] == ['wallet_signature', 'post_signatures', 'arrival_times', 'market_data']
+    assert 'matched_posts' not in original and replay == dict(original, matched_posts=1)
     payload, raw = report.read_bytes(), log.read_bytes()
+    for wrong in (dict(first, ms=start), dict(first, ms=start - 2), dict(first, ms=float(start - 1)),
+                  dict(first, posts_sha256=record.fingerprint(posts)), dict(first, extra=True)):
+        with pytest.raises(record.RecordError, match='post reply'):
+            record.verify_receipt(page, report=payload, posts=raw, post_reply=wrong)
+    with pytest.raises(record.RecordError, match='both'):
+        record.verify_receipt(page, post_reply=first)
     named = dict(json.loads(closed['line']), body={'interval': '4h', 'markets': posts['markets']})
     with pytest.raises(record.RecordError, match='trading flags'):
         record._replay_receipt(json.loads(opened['line']), named, payload, raw)
