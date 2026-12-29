@@ -44,6 +44,7 @@ from ._prices import (
     from_row,
     revert_exposure,
     universe,
+    xs_exposure,
 )
 from .definition import (
     CLASSES,
@@ -325,7 +326,7 @@ def window_book(
         return equal_book(panel, X, i0, i1, members, fee, held, proc.short_rules.get('cap_pct', 0) / 100,
                           incoming=incoming)
     if kind == 'slots':
-        return slots(proc, panel, X, i0, i1, members, fee, held)
+        return slots(proc, panel, X, i0, i1, members, fee, held, incoming=incoming)
     if kind == 'legs':
         return legs(proc, panel, X, i0, i1, members, fee, held)
     if kind == 'slot_vol_target':
@@ -537,43 +538,6 @@ def _trading(panel: Panel, members: np.ndarray, t, *, at_close: bool = False) ->
     return panel.last[members] >= np.minimum(t + 1, len(panel.grid) - 1)
 
 
-def xs_exposure(
-    proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, members: np.ndarray, head: np.ndarray | None = None
-) -> np.ndarray:
-    """Cross-sectional momentum over one window: re-ranked at its first bar and each new UTC week.
-
-    Long the ``top`` members by trailing return that rose, short the ``top`` that fell when
-    the procedure is two-sided; ties in name order. With ``gate_days`` the long side trades
-    only while BTC closes above its SMA, the short side only while it closes below.
-    """
-    n, k = _bars(params['days'], proc.interval), params['top']
-    gate = _bars(params['gate_days'], proc.interval) if params['gate_days'] else 0
-    btc = panel.names.index(BTC) if BTC in panel.names else None
-    if gate and btc is None:
-        raise StandardError('the BTC trend gate needs BTC in the store')
-    X, x, at = _headed(panel, i0, i1, head)
-    for t in range(at, i1 + 1):
-        if _due(panel, t, i0, 'week'):
-            x = np.zeros(len(panel.names))
-            up = down = True
-            if gate:
-                a = panel.first[btc]
-                ok = a <= t <= panel.last[btc] and t - a >= gate
-                closes = panel.close[a : t + 1, btc].tolist() if ok else []
-                up = ok and trend.decide('sma', {'n': gate}, closes, t - a).long
-                down = ok and trend.decide('sma', {'n': gate}, [-c for c in closes], t - a).long
-            live = members[_at_close(panel, members, t) & (t - n >= panel.first[members])]
-            ranked = sorted(
-                ((panel.close[t, j] / panel.close[t - n, j] - 1, j) for j in live), key=lambda r: (-r[0], r[1])
-            )
-            if up:
-                x[[j for r, j in ranked[:k] if r > 0]] = 1.0
-            if down and proc.sides == 'long_short':
-                x[[j for r, j in ranked[::-1][:k] if r < 0]] = -1.0
-        X[t - i0] = x
-    return X
-
-
 def _rank_ties(proc: Procedure) -> str | None:
     return proc.construction.get('rank_ties')
 
@@ -627,102 +591,6 @@ def carry_exposure(
             x = _ends(j, paid[t, j] - paid[t - n, j], params['q'], M, rank_ties=_rank_ties(proc))
         X[t - i0] = x
     return X
-
-
-def _live(panel: Panel, members: np.ndarray, i0: int, i1: int) -> np.ndarray:
-    return panel.last[members] >= np.minimum(np.arange(i0, i1 + 1) + 1, len(panel.grid) - 1)[:, None]
-
-
-def slots(
-    proc: Procedure,
-    panel: Panel,
-    X: np.ndarray,
-    i0: int,
-    i1: int,
-    members: np.ndarray,
-    fee: float,
-    held: np.ndarray | None = None,
-) -> np.ndarray:
-    K = proc.construction['slots']
-    n = i1 - i0 + 1
-    column = {j: k for k, j in enumerate(members.tolist())}
-    live = _live(panel, members, i0, i1)
-    at, which = np.nonzero((X[:n][:, members] != 0) & live)
-    wanted, rows = (members[which], np.searchsorted(at, np.arange(n + 1)).tolist())
-    series = {}
-    q, entry, cash, out = ({}, {}, 1.0, [1.0])
-    fees = np.broadcast_to(panel.fees(fee, members), len(members)).tolist()
-
-    def taken(j: int) -> tuple:
-        alive = live[:, column[j]]
-        return tuple(map(memoryview, (panel.close[i0 : i1 + 1, j], panel.funding[i0:i1, j], X[:n, j], alive)))
-
-    at = i0
-    for r in range(at - i0, n):
-        t = i0 + r
-        for j in list(q):
-            closes, _, wants, alive = series[j]
-            want = wants[r]
-            v = q[j]
-            if not alive[r] or not (want > 0 < v or want < 0 > v or want == 0 == v):
-                cash += v * closes[r] - abs(v * closes[r]) * fees[column[j]]
-                del q[j]
-        if len(q) < K:
-            js = wanted[rows[r] : rows[r + 1]]
-            if q:
-                js = np.array([j for j in js.tolist() if j not in q], dtype=int)
-            if len(js):
-                gross = worth = 0.0
-                for j, v in q.items():
-                    gross += abs(v) * series[j][0][r]
-                    worth += v * series[j][0][r]
-                equity = cash + worth
-                sides = X[r, js]
-                for k in _queue(proc, panel, t, js, sides)[: K - len(q)]:
-                    j, want = (int(js[k]), float(sides[k]))
-                    size = min(equity / K, equity - gross)
-                    if want < 0:
-                        size = min(size, proc.short_rules['cap_pct'] / 100 * equity)
-                    if size <= 0:
-                        break
-                    gross += size
-                    cost = fees[column[j]]
-                    if j not in series:
-                        series[j] = taken(j)
-                    price = series[j][0][r]
-                    if want > 0:
-                        cash -= size
-                        q[j] = size * (1 - cost) / price
-                    else:
-                        cash += size * (1 - cost)
-                        q[j], entry[j] = (-size / price, price)
-        if held is not None:
-            worth = 0.0
-            for j, v in q.items():
-                worth += v * series[j][0][r]
-            value = np.float64(cash + worth)
-            for j, v in q.items():
-                held[r, column[j]] = v * series[j][0][r] / value
-        if t == i1:
-            break
-        paid, gone = (0.0, [])
-        for j, v in q.items():
-            closes, funding = series[j][:2]
-            paid += v * closes[r] * funding[r]
-            mark = closes[r + 1]
-            if v < 0 and mark >= LIQUIDATION * entry[j]:
-                gone.append(j)
-        cash -= paid
-        for j in gone:
-            cash += q.pop(j) * LIQUIDATION * entry[j]
-        worth = 0.0
-        for j, v in q.items():
-            worth += v * series[j][0][r + 1]
-        equity = cash + worth
-        if equity <= 0:
-            return np.array(out + [0.0] * (i1 - t))
-        out.append(equity)
-    return np.array(out)
 
 
 def _drift(
@@ -1519,6 +1387,133 @@ def _as_traded(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, m
         if gaps.any():
             X = np.where(gaps, 0.0, X)
     return short_rules(proc, panel, X, i0)
+
+
+def _live(panel: Panel, members: np.ndarray, i0: int, i1: int) -> np.ndarray:
+    """``_trading`` of ``members`` at each boundary i0..i1, a row each."""
+    if panel.observed is not None:
+        return panel.observed[i0:i1 + 1, members]
+    if panel.trading is not None:
+        return panel.trading[i0:i1 + 1, members]
+    return panel.last[members] >= np.minimum(np.arange(i0, i1 + 1) + 1, len(panel.grid) - 1)[:, None]
+
+
+def slots(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, members: np.ndarray, fee: float,
+               held: np.ndarray | None = None, *, incoming: _Incoming | None = None, guard=None, run=None) -> np.ndarray:
+    """Allocate free slots by rank. Frozen holdings keep their place until they can trade or pay out."""
+    K = proc.construction['slots']
+    n = i1 - i0 + 1
+    column = {j: k for k, j in enumerate(members.tolist())}
+    # Keep live columns in member order. _queue breaks priority ties by name when a slot opens.
+    live = _live(panel, members, i0, i1)
+    at, which = np.nonzero((X[:n][:, members] != 0) & live)
+    wanted, rows = members[which], np.searchsorted(at, np.arange(n + 1)).tolist()
+    # A market once taken keeps views of its closes, funding, exposure and whether it trades, which read as plain
+    # floats. The books below add those one at a time: ``sum`` compensates plain floats, which moves the last bit.
+    series = {}
+    q, entry, cash, out = {}, {}, 1.0, [1.0]
+    fees = np.broadcast_to(panel.fees(fee, members, proc.costs, i0), len(members)).tolist()
+
+    def taken(j: int) -> tuple:
+        alive = live[:, column[j]]
+        return tuple(map(memoryview, (panel.close[i0:i1 + 1, j], panel.funding[i0:i1, j], X[:n, j], alive)))
+    at = i0
+    if run is not None and run.state is not None:
+        at, out, (q, entry, cash) = run.at, run.carry(held, incoming), run.state
+        series = {j: taken(j) for j in q}
+    for r in range(at - i0, n):
+        t = i0 + r
+        if run is not None:
+            run.keep(t, q, entry, cash)
+        if guard is not None:
+            x = X[r].copy()
+            signed = np.fromiter((q.get(j, 0.0) for j in column), dtype=float, count=len(members))
+            basis = np.fromiter((entry.get(j, 0.0) for j in column), dtype=float, count=len(members))
+            x[members] = guard.wants(x[members], signed, basis, panel.close[t, members], live[r], row=t)
+        if incoming is not None:
+            before = np.zeros(len(members))
+            for j, v in q.items():
+                before[column[j]] = v * series[j][0][r] / out[-1]
+        for j in list(q):
+            closes, _, wants, alive = series[j]
+            if panel.observed is not None and not alive[r]:
+                continue
+            want = wants[r] if guard is None else x[j]
+            v = q[j]
+            if not alive[r] or not (want > 0 < v or want < 0 > v or want == 0 == v):
+                cash += v * closes[r] - abs(v * closes[r]) * fees[column[j]]
+                del q[j]
+        if len(q) < K:
+            js = wanted[rows[r]:rows[r + 1]]
+            if guard is not None:
+                js = js[x[js] != 0]
+            if q:
+                js = np.array([j for j in js.tolist() if j not in q], dtype=int)
+            if len(js):
+                gross = worth = 0.0
+                for j, v in q.items():
+                    gross += abs(v) * series[j][0][r]
+                    worth += v * series[j][0][r]
+                equity = cash + worth
+                sides = X[r, js] if guard is None else x[js]
+                for k in _queue(proc, panel, t, js, sides)[:K - len(q)]:
+                    j, want = int(js[k]), float(sides[k])
+                    size = min(equity / K, equity - gross)
+                    if want < 0:
+                        size = min(size, proc.short_rules['cap_pct'] / 100 * equity)
+                    if size <= 0:
+                        break
+                    gross += size
+                    cost = fees[column[j]]
+                    if j not in series:
+                        series[j] = taken(j)
+                    price = series[j][0][r]
+                    if want > 0:
+                        cash -= size
+                        q[j] = size * (1 - cost) / price
+                    else:
+                        cash += size * (1 - cost)
+                        q[j], entry[j] = -size / price, price
+        if held is not None:
+            worth = 0.0
+            for j, v in q.items():
+                worth += v * series[j][0][r]
+            value = np.float64(cash + worth)
+            for j, v in q.items():
+                held[r, column[j]] = v * series[j][0][r] / value
+            if incoming is not None:
+                incoming.record(r, before, held[r])
+        if t == i1:
+            break
+        if panel.strict:
+            panel.require_valued(t, np.fromiter(q, dtype=int))
+        paid, gone = 0.0, []
+        payout = panel.payouts.get(t + 1)
+        for j, v in q.items():
+            closes, funding = series[j][:2]
+            paid += v * closes[r] * funding[r]
+            mark = payout[j] if payout is not None and payout[j] else closes[r + 1]
+            if v < 0 and mark >= LIQUIDATION * entry[j]:
+                gone.append(j)
+        cash -= paid
+        for j in gone:
+            if guard is not None:
+                guard.stopped[column[j]] = True
+            cash += q.pop(j) * LIQUIDATION * entry[j]
+        if payout is not None:
+            for j in list(q):
+                if payout[j]:
+                    cash += q.pop(j) * payout[j]
+        worth = 0.0
+        for j, v in q.items():
+            worth += v * series[j][0][r + 1]
+        equity = cash + worth
+        if incoming is not None and gone:
+            incoming.losses.add(r + 1)
+        if equity <= 0:
+            return np.array(out + [0.0] * (i1 - t))
+        out.append(equity)
+    return np.array(out) if run is None else run.end(out, held, incoming)
 
 
 def exposure_path(closes: Sequence[float], *, n: int, trail_pct: float, start: int) -> list[float]:

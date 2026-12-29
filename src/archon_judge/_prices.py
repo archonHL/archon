@@ -215,6 +215,41 @@ def _ends(names: np.ndarray, score: np.ndarray, q: float, M: int, short: bool = 
     return x
 
 
+def xs_exposure(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, members: np.ndarray,
+                head: np.ndarray | None = None) -> np.ndarray:
+    """Cross-sectional momentum over one window: re-ranked at its first bar and each new UTC week.
+
+    Long the ``top`` members by trailing return that rose, short the ``top`` that fell when
+    the procedure is two-sided; ties in name order. With ``gate_days`` the long side trades
+    only while BTC closes above its SMA, the short side only while it closes below.
+    """
+    n, k = _bars(params['days'], proc.interval), params['top']
+    gate = _bars(params['gate_days'], proc.interval) if params['gate_days'] else 0
+    btc = panel.names.index(BTC) if BTC in panel.names else None
+    if gate and btc is None:
+        raise StandardError('the BTC trend gate needs BTC in the store')
+    X, x, at = _headed(panel, i0, i1, head)
+    for t in range(at, i1 + 1):
+        if _due(panel, t, i0, 'week'):
+            x = np.zeros(len(panel.names))
+            up = down = True
+            if gate:
+                a = panel.first[btc]
+                ok = a <= t <= panel.last[btc] and t - a >= gate
+                closes = panel.close[a:t + 1, btc].tolist() if ok else []
+                up = ok and trend.decide('sma', {'n': gate}, closes, t - a).long
+                down = ok and trend.decide('sma', {'n': gate}, [-c for c in closes], t - a).long
+            live = members[_at_close(panel, members, t) & (t - n >= panel.first[members])]
+            ranked = sorted(((panel.close[t, j] / panel.close[t - n, j] - 1, j) for j in live),
+                            key=lambda r: (-r[0], r[1]))
+            if up:
+                x[[j for r, j in ranked[:k] if r > 0]] = 1.0
+            if down and proc.sides == 'long_short':
+                x[[j for r, j in ranked[::-1][:k] if r < 0]] = -1.0
+        X[t - i0] = x
+    return X
+
+
 def btc_trend(panel: Panel, bars: int) -> np.ndarray:
     """At each boundary: 1 where BTC closes above its ``bars``-bar SMA, -1 below, 0 where it lacks the history.
 

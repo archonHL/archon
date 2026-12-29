@@ -87,10 +87,17 @@ earlier January or July boundary, then measures the change over the trial. The o
 rule to use. The command supports market data alone, fixed charges and portfolios with the same bar
 interval in every part. It stops if the registration, record lines or required market inputs are missing.
 
-Rule 5 also carries the strategy from its earlier boundary. The reader supports long, equal-weight
+Rule 5 also carries the strategy from its earlier boundary. The reader supports long
 strategies on Hyperliquid perpetuals with fixed charges. The strategy can hold, trade a
 breakout with or without a trailing exit, follow a simple moving average, trade a moving average crossover, follow momentum,
 trade mean reversion or buy after a sharp rise. It can name markets and wait one bar before trading.
+
+These strategies can use equal weights or a fixed number of slots. Each slot holds
+one position. At entry it can take up to its share of the portfolio. Openings go
+in order of strength, low volatility or the strategy's market list. When a holding
+cannot trade, it keeps its slot until trading resumes or the market pays out.
+A cross-sectional momentum strategy (`xsmom`) ranks markets against one another
+and uses slots. The reader accepts slots without an extra volatility target.
 
 A strategy can also select asset classes. For example, a strategy limited to stocks
 can use a market labelled Stocks in the archive. It excludes unlabelled markets.

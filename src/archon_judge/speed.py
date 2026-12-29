@@ -90,12 +90,14 @@ def _panel_fixture():
     close[40:47, 0] = [90, 90, 100, 120, 114, 115, 120]  # Touch the 5% trail above the moving average.
     traded = np.isfinite(close)
     traded[24, 0] = False
-    return SimpleNamespace(interval='1d', names=('A', 'BTC', 'B'), close=close, first=[4, 0, 0],
+    return SimpleNamespace(interval='1d', names=('A', 'BTC', 'B'), grid=(i + 1) * market.DAY_MS, close=close, first=[4, 0, 0],
                            last=[63, 63, 60], funded=[4, 0, 11], observed=traded, trading=traded)
 
 
 def panel_reference(proc, params, data):
     """Raw long price signals, before eligibility filters, execution and costs."""
+    if proc.family == 'xsmom':
+        return market.xs_exposure(proc, params, data, 0, len(data.grid) - 1, np.arange(len(data.names)))
     return market.RULES.get(proc.family, market.market_exposure)(proc, params, data)
 
 
@@ -103,7 +105,8 @@ def _panel_time(panel, candidate, repeats):
     # These examples read aligned closes. Reversing prices cannot stand in for a short burst.
     examples = [('burst', dict(k=1.25, hold=3, z_days=5, trigger=t)) for t in ('own', 'btc', 'either')]
     examples.extend([('hold', dict(n=3)), ('breakout-trail', dict(n=6, trail_pct=5.)),
-                     ('revert', dict(stretch='z', scope='relative', n=6, entry=.75, exit=.25, hold=4))])
+                     ('revert', dict(stretch='z', scope='relative', n=6, entry=.75, exit=.25, hold=4)),
+                     ('xsmom', dict(days=5, top=1, gate_days=0))])
     warm_days = 7
     rows, cols = panel.close.shape
     if not rows or not cols or len(panel.names) != cols or panel.names.count('BTC') != 1:
@@ -112,7 +115,7 @@ def _panel_time(panel, candidate, repeats):
     digest = hashlib.sha256(json.dumps([examples, warm_days, panel.interval, names, rows]).encode())
     # Copy only what the price rules need. Use new views of immutable bytes for every call.
     inputs = {}
-    for key, kind, shape in (('close', '<f8', (rows, cols)), ('first', '<i8', (cols,)),
+    for key, kind, shape in (('grid', '<i8', (rows,)), ('close', '<f8', (rows, cols)), ('first', '<i8', (cols,)),
                              ('last', '<i8', (cols,)), ('funded', '<i8', (cols,)),
                              ('observed', '?', (rows, cols)), ('trading', '?', (rows, cols))):
         value = getattr(panel, key)
@@ -130,8 +133,9 @@ def _panel_time(panel, candidate, repeats):
 
     def run(function, cases):
         for name, params in cases:
-            proc = market.Procedure(name, panel.interval, (params.copy(),), 'calmar', {'kind': 'equal'}, warm_days, 'long',
-                                    replay=5 if name == 'breakout-trail' else 0)
+            allocation = dict(kind='slots', slots=1, rank='strength', rank_days=5) if name == 'xsmom' else {'kind': 'equal'}
+            proc = market.Procedure(name, panel.interval, (params.copy(),), 'calmar', allocation, warm_days, 'long',
+                                    replay=5 if name in ('breakout-trail', 'xsmom') else 0)
             data = SimpleNamespace(names=names, venue='hyperliquid',
                                    **{k: None if v is None else v.view() for k, v in inputs.items()})
             result = np.asarray(function(proc, params.copy(), data))

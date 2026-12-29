@@ -15,9 +15,10 @@ The single-market example (`fixture`) covers 33,616 decisions. It includes repea
 one floating point step. Each of four rules runs on each series and its negative. The negative
 series tests the same calculation used for the short side. The example reads no account or network.
 
-The separate `panel_fixture` times six long calculations on the same 64 closes across three
+The separate `panel_fixture` times seven long calculations on the same 64 closes across three
 markets. A burst can follow the market itself, Bitcoin or either. The comparison also includes
-a trailing breakout, a hold and mean reversion relative to the other markets. It checks all 1,152 values, including
+a trailing breakout, a hold, mean reversion relative to the other markets and a weekly momentum
+ranking. It checks all 1,344 values, including
 zeros before a market is ready. The inputs include a later listing, a missing trade, a delayed
 funding start and a market that stops trading. The results are raw signals before any filters,
 orders or charges.
@@ -48,7 +49,8 @@ For a calculation that needs several markets together, call `benchmark(panel_can
 Your function takes `(proc, params, data)`. You can call `panel_reference(proc, params, data)`
 from the same module to check the setup. Return one float64 per cell in the same shape as
 `data.close`. The rows are closes and the columns are markets. `proc.interval` gives the bar
-width. `data.names` identifies Bitcoin and numbers the other columns. The read-only arrays
+width. `data.grid` gives each close in UTC milliseconds so the ranking can change on Mondays.
+`data.names` identifies Bitcoin and numbers the other columns. The read-only arrays
 `first`, `last` and `funded` give the first price, last price and first funded row of each market.
 The `observed` and `trading` masks are absent on older price histories.
 

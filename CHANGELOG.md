@@ -1,5 +1,12 @@
 # What's new
 
+## 3.42.0 · Replay ranked positions
+
+Rule 5 can now replay strategies that fill a set number of slots, including
+cross-sectional momentum. A position that cannot trade keeps its place until
+it can trade again or the market pays out. The speed comparison now checks
+weekly ranking across markets.
+
 ## 3.41.1 · Download both files for a completed book
 
 The [replay guide](docs/record.md#replay-a-completed-book) shows how to fetch
