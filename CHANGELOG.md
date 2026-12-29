@@ -1,5 +1,13 @@
 # What's new
 
+## 3.55.5 · Calculate volatility when positions need sizing
+
+A portfolio with a fixed number of positions may hold them for many
+hours between trades. For long lookbacks, the reader now calculates
+market volatility when it sizes the positions. Each calculation still
+uses all returns in the lookback through that close. Fees and funding
+apply on the same trades and dates.
+
 ## 3.55.4 · Replay staggered positions faster
 
 When every close is present, the reader skips a trade for a group whose

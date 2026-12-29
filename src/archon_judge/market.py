@@ -19,6 +19,7 @@ from ._prices import (
     BTC,
     VOL_BLOCK,
     StandardError,
+    _SlotVol,
     _at_close,
     _bars,
     _book_vol,
@@ -1501,7 +1502,7 @@ def weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, memb
 
 
 def slot_weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, members: np.ndarray, fee: float,
-                    vol: np.ndarray, share: np.ndarray | None, held: np.ndarray | None = None, *,
+                    vol: _SlotVol, share: np.ndarray | None, held: np.ndarray | None = None, *,
                     incoming: _Incoming | None = None, guard=None, run=None) -> np.ndarray:
     c = proc.construction
     K, bars, cadence, band = c['slots'], _bars(c['vol_days'], proc.interval), c['rebalance'], c['band_pct'] / 100
@@ -1539,10 +1540,14 @@ def slot_weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int,
         changed = side != before
         resumed = panel.observed is not None and t > i0 and (live & ~panel.observed[t - 1, members]).any()
         if _due(panel, t, i0, cadence) or changed.any() or resumed:
-            if t >= stop:
-                first, stop = t, min(t + step, i1 + 1)
-                inverse = _inverse(vol[first:stop, members])
-            inv = inverse[t - first] * (side != 0)
+            if callable(vol):
+                inv = _inverse(vol(t)[members])
+            else:
+                if t >= stop:
+                    first, stop = t, min(t + step, i1 + 1)
+                    inverse = _inverse(vol[first:stop, members])
+                inv = inverse[t - first]
+            inv = inv * (side != 0)
             total = inv.sum()
             base = side * inv / total * np.count_nonzero(side) / K if total > 0 else side / K
             book_vol = _book_vol(ret, t - start, bars, base, proc.interval, halflife)

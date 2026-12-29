@@ -4,7 +4,8 @@ from __future__ import annotations
 import hashlib
 import math
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from functools import lru_cache
+from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
@@ -469,31 +470,63 @@ def _inverse(vol: np.ndarray) -> np.ndarray:
         return np.nan_to_num(1 / vol, posinf=0.0)
 
 
+def _log_returns(panel: Panel) -> np.ndarray:
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return np.diff(np.log(panel.close), axis=0)
+
+
 def volatility(panel: Panel, bars: int, halflife: float | None = None, first: int = 0) -> np.ndarray:
     """Annualised standard deviation of each market's last ``bars`` log returns at every boundary (NaN before),
     exponentially weighted with ``halflife`` bars when one is given. A replay starting at ``first`` only needs
     that row and later. Keep the full lookback and reduce each window in the original order."""
     back = max(0, first - bars)
-    with np.errstate(invalid='ignore', divide='ignore'):
-        r = np.diff(np.log(panel.close), axis=0)
+    r = _log_returns(panel)
     out = np.full(panel.close.shape, np.nan)
     out[back + 1:] = _rolling(r[back:], bars, lambda runs, axis: _std(runs, halflife))
     return out * math.sqrt(stores.bars_per_day(panel.interval) * YEAR_DAYS)
 
 
-def _window_volatility(proc: Procedure, panel: Panel, first: int, paths: dict) -> tuple[int, np.ndarray]:
-    """Share a suffix across windows, cells and fees. An earlier request makes the whole series once."""
+_SlotVol = np.ndarray | Callable[[int], np.ndarray]
+
+
+def _slot_volatility(returns: np.ndarray, bars: int, halflife: float | None, year: float) -> Callable[[int], np.ndarray]:
+    """Keep one block of recently sized rows. Use the same one-row reduction as _rolling, including every market."""
+    width = returns.shape[1]
+
+    @lru_cache(maxsize=max(1, VOL_BLOCK // width))
+    def row(t: int) -> np.ndarray:
+        if t < bars:
+            return np.full(width, np.nan)
+        run = returns[t - bars:t].T[None]
+        return np.asarray(_std(run, halflife)[0], float) * year
+
+    return row
+
+
+def _window_volatility(proc: Procedure, panel: Panel, first: int, paths: dict) -> tuple[int, _SlotVol]:
+    """Share sizing rows or a dense suffix across windows, cells and fees."""
     con = proc.construction
-    key = ('volatility', _bars(con['vol_days'], proc.interval), _halflife(con, stores.bars_per_day(proc.interval)))
+    per_day = stores.bars_per_day(proc.interval)
+    bars, half = _bars(con['vol_days'], proc.interval), _halflife(con, per_day)
+    # Skip unused closes only when _rolling already reduces one close at a time.
+    if (con['kind'] == 'slot_vol_target' and con['rebalance'] != 'bar'
+            and bars * len(panel.names) > VOL_BLOCK // 2):
+        key = ('slot_volatility', bars, half)
+        if key not in paths:
+            if 'slot_returns' not in paths:
+                paths['slot_returns'] = _log_returns(panel)
+            paths[key] = 0, _slot_volatility(paths['slot_returns'], bars, half, math.sqrt(per_day * YEAR_DAYS))
+        return paths[key]
+    key = ('volatility', bars, half)
     if key in paths:
         start, vol = paths[key]
         if start <= first:
             return start, vol
         del paths[key]
         first = 0
-    if first <= key[1]:  # The first complete window already covers everything.
+    if first <= bars:  # The first complete window already covers everything.
         first = 0
-    paths[key] = first, volatility(panel, *key[1:], first)
+    paths[key] = first, volatility(panel, bars, half, first)
     return paths[key]
 
 
