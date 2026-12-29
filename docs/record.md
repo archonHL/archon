@@ -300,6 +300,32 @@ also checks both market lines against that copy. Agreement between the files
 doesn't establish where the readings came from, so `market_data` stays
 under `unverified`.
 
+### Check individual funding payments
+
+Install the replay extra and supply the Hyperliquid funding rates you collected
+for every market the book names, even a market the book never held.
+
+```sh
+python -m pip install '.[replay]'
+archon-judge receipt timeline --posts posts --report report --funding payments
+```
+
+Use a JSON object with one key per market. Each value is an ordered list of
+pairs like `[1735693200017, 0.00001]`, with the UTC time in milliseconds and
+the rate as a fraction. Include zero rates. The reader rounds each time to
+the nearest hour. Each payment counts after the previous close through the
+next close, including that next close.
+
+For a forced payout, add [`--panel`](#check-the-market-data) to supply the
+exact time, including a payout that left the market in cash at the opening.
+Funding runs through the payout and resumes after the first tradable close.
+A missing trade alone never suspends funding.
+
+`funding_intervals` counts the moves checked across all named markets.
+The reader checks the payment schedule and each move's total. Two sets of
+rates can give the same total within a move. The files cannot prove which
+rates the venue published or when someone received them.
+
 ### Compare a book with holding
 
 For a completed book that names its markets, install the replay extra from

@@ -1,5 +1,11 @@
 # What's new
 
+## 3.48.0 · Check funding payments
+
+Supply `receipt --funding` with a second set of observations. The reader checks
+the payment hours and each interval's total for every named market, even one
+the book never held. Add `--panel` for the exact time of a forced payout.
+
 ## 3.47.0 · Replay a portfolio's largest positions
 
 An archived Rule 5 portfolio can now use `top_per_side`. For example, a value of

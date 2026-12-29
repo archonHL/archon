@@ -230,12 +230,16 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
             for i in range(first, last + 1)]
     if execution is not None:
         flags, payouts = execution
+        exits = {}
         for i, bar in enumerate(bars, first):
             bar['tradable'] = [bool(flags[i * width + j]) for j in columns]
         for k, j in enumerate(columns):
             if j in payouts:
                 stamp, price = payouts[j]
                 paid = bisect_left(times, stamp)
+                if paid <= last:
+                    # A payout before the book opens can leave the market in cash at its first close.
+                    exits[k] = stamp, flags[j:(last + 1) * width:width]
                 if first < paid <= last:
                     bars[paid - first].setdefault('payout', [0.0] * len(columns))[k] = price
     charges = [fees[j] for j in columns]
@@ -246,10 +250,47 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
             if bar != other:
                 field = next((k for k in ('close', 'funding', 'tradable', 'payout') if bar.get(k) != other.get(k)), 'row')
                 raise ValueError(f'the market archive and book report disagree on {field} at {bar["ms"]}')
+        if expected.get('funding') is not None:
+            compare_funding(selected, bars, expected['funding'], times[:last + 1], exits)
     else:
         result['book'] = book.replay({**targets, 'extra_fee_bps': charges, 'bars': bars},
                                      require_valued=execution is not None)
     return result
+
+
+def compare_funding(names, bars, funding, times=None, exits=None):
+    """Check each payment clock and interval sum, including markets the book never held."""
+    try:
+        import numpy as np
+    except ModuleNotFoundError as exc:
+        raise record.RecordError('install the replay extra to compare funding') from exc
+    from ._funding import SETTLEMENT_DTYPE, _payments
+
+    if not isinstance(funding, dict) or funding.keys() != set(names):
+        raise record.RecordError('supply funding for exactly the named markets')
+    if times is None:
+        if any(any(bar.get('payout', ())) for bar in bars):
+            raise record.RecordError('supply --panel for the exact payout time')
+        times, exits = [bar['ms'] for bar in bars], {}
+    grid = np.asarray(times)
+    for k, name in enumerate(names):
+        rows = funding[name]
+        message = f'expected funding pairs of UTC milliseconds and rate for {name}'
+        if not isinstance(rows, list):
+            raise record.RecordError(message)
+        for row in rows:
+            if not isinstance(row, list) or len(row) != 2 or type(row[0]) is not int or not 0 <= row[0] < 2**53:
+                raise record.RecordError(message)
+            record._check_number(row[1], message, 'rate')
+        events = np.fromiter(map(tuple, rows), dtype=SETTLEMENT_DTYPE)
+        payout, trading = exits.get(k, (None, None))
+        try:
+            rates = _payments(name, events, grid, trading, len(grid) - len(bars), payout)
+        except ValueError as exc:
+            raise record.RecordError(str(exc)) from None
+        for bar, rate in zip(bars[1:], rates, strict=True):
+            if bar['funding'][k] != float(rate):
+                raise record.RecordError(f'funding differs for {name} at {bar["ms"]}')
 
 
 def compare_hold(names, interval, bars, fees, replay):
