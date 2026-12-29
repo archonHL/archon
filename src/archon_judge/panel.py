@@ -160,7 +160,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
             inputs = _read(bundle, 'inputs', paper)
         header, at = json.JSONDecoder().raw_decode(data.decode('latin-1'))
         venue, interval, names = header
-        if 'procedure' in timeline and (venue != opened['venue'] or interval != timeline['procedure']['interval']):
+        if 'procedure' in timeline and interval != timeline['procedure']['interval']:
             raise ValueError('the registered trial and its market archive disagree')
         if (not isinstance(names, list) or not names or len(set(names)) != len(names)
                 or not all(isinstance(s, str) and s for s in names) or json.dumps(header).encode() != data[:at]):
@@ -168,10 +168,10 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
         width = len(names)
         version = windows.bound(opened) if 'line' in closed or 'replay_version' in opened else None
         times, evidence, execution = _clock(data, at, header, version)
-        if evidence and version is not None and venue != opened['venue']:
+        if ('line' in closed or version == windows.NEW_REPLAY) and venue != opened['venue']:
             raise ValueError('the market venue differs from the original opening')
-        if version == windows.NEW_REPLAY and 'line' in closed and 'procedure' not in timeline:
-            # The rule 5 header gives the bar width even without the registered strategy.
+        if 'line' in closed and 'procedure' not in timeline:
+            # Every market header gives the bar width even without the registered strategy.
             if 'start_ms' in opened or 'end_ms' in opened:
                 record._check_opening(opened, None, 'trial')
             if (start, end) != windows.opening(record._ms(opened['written_utc']), windows.width_ms(interval)):
