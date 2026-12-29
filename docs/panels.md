@@ -96,8 +96,12 @@ These strategies can use equal weights or a fixed number of slots. Each slot hol
 one position. At entry it can take up to its share of the portfolio. Openings go
 in order of strength, low volatility or the strategy's market list. When a holding
 cannot trade, it keeps its slot until trading resumes or the market pays out.
-A cross-sectional momentum strategy (`xsmom`) ranks markets against one another
-and uses slots. The reader accepts slots without an extra volatility target.
+With `vol_target`, quieter markets get more weight. The strategy reduces its
+exposure when the portfolio's recent volatility exceeds its target. With
+`slot_vol_target`, the same sizing applies to the markets that won slots.
+Empty slots leave cash. If one market cannot trade, its position stays fixed
+and the remaining trades must fit the available capital. A cross-sectional
+momentum strategy (`xsmom`) can use slots or either volatility target.
 
 A strategy can also select asset classes. For example, a strategy limited to stocks
 can use a market labelled Stocks in the archive. It excludes unlabelled markets.

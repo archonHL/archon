@@ -1,5 +1,11 @@
 # What's new
 
+## 3.43.0 · Replay positions sized by volatility
+
+Rule 5 now uses the desk's calculation for volatility targets, both across
+eligible markets and in ranked slots. The replay keeps a position that cannot
+trade, accounts for its payout and refuses an ending with no final valuation.
+
 ## 3.42.0 · Replay ranked positions
 
 Rule 5 can now replay strategies that fill a set number of slots, including

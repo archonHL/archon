@@ -17,6 +17,7 @@ from . import record
 from . import windows as stores
 from ._prices import (
     BTC,
+    VOL_BLOCK,
     StandardError,
     _at_close,
     _bars,
@@ -108,6 +109,9 @@ class Panel:
                 prices[t] = np.zeros(len(self.names))
             prices[t][j] = self.events[j][1]
         return prices
+
+    def settled(self, t: int, members: np.ndarray) -> np.ndarray | None:
+        return self.payouts[t][members] if t in self.payouts else None
 
     def unpriced(self, a: int, b: int, bought: np.ndarray) -> np.ndarray:
         """Which names in an equal hold still need a price at b. A payout after entry leaves cash."""
@@ -207,10 +211,6 @@ def gate_open(proc: Procedure, panel: Panel, allowed: np.ndarray, lo: int = 0) -
             permitted = known & (trail / g['days'] * YEAR_DAYS * 100 <= g['max_apr_pct'])
             G *= permitted
     return G
-
-
-def _weight_trade(target: np.ndarray, held: np.ndarray, fees) -> tuple[np.ndarray, float]:
-    return target, 1 - _charge(np.abs(target - held), fees)
 
 
 def members_at(proc: Procedure, panel: Panel, i0: int) -> np.ndarray:
@@ -330,8 +330,8 @@ def window_book(
     if kind == 'legs':
         return legs(proc, panel, X, i0, i1, members, fee, held)
     if kind == 'slot_vol_target':
-        return slot_weights(proc, panel, X, i0, i1, members, fee, vol, share, held)
-    return weights(proc, panel, X, i0, i1, members, fee, vol, held)
+        return slot_weights(proc, panel, X, i0, i1, members, fee, vol, share, held, incoming=incoming)
+    return weights(proc, panel, X, i0, i1, members, fee, vol, held, incoming=incoming)
 
 
 def gated(
@@ -532,12 +532,6 @@ def rule_path(
     return path
 
 
-def _trading(panel: Panel, members: np.ndarray, t, *, at_close: bool = False) -> np.ndarray:
-    if at_close:
-        return _at_close(panel, members, t)
-    return panel.last[members] >= np.minimum(t + 1, len(panel.grid) - 1)
-
-
 def _rank_ties(proc: Procedure) -> str | None:
     return proc.construction.get('rank_ties')
 
@@ -593,91 +587,6 @@ def carry_exposure(
     return X
 
 
-def _drift(
-    h: np.ndarray, equity: float, ret_t: np.ndarray, F_t: np.ndarray, P: np.ndarray, t: int, entry: np.ndarray | None,
-    *, settled: np.ndarray | None = None,
-) -> tuple[np.ndarray, float]:
-    gone, r = (None, ret_t)
-    mark = P[t + 1]
-    if settled is not None:
-        paid = settled > 0
-        mark = np.where(paid, settled, mark)
-        r = ret_t.copy()
-        r[paid] = np.nan_to_num(settled[paid] / P[t, paid] - 1)
-    if entry is not None and np.count_nonzero(h < 0):
-        with np.errstate(invalid='ignore'):
-            gone = (h < 0) & (entry > 0) & (mark >= LIQUIDATION * entry)
-        if not np.count_nonzero(gone):
-            gone = None
-        else:
-            r = np.where(gone, LIQUIDATION * entry / P[t] - 1, r)
-    step = h @ r - h @ F_t
-    marked = h * (1 + r) / (1 + step)
-    if gone is not None:
-        marked = np.where(gone, 0.0, marked)
-    if settled is not None:
-        marked[paid] = 0.0  # The payout leaves no position to sell.
-    return (marked, equity * (1 + step))
-
-
-def weights(
-    proc: Procedure,
-    panel: Panel,
-    X: np.ndarray,
-    i0: int,
-    i1: int,
-    members: np.ndarray,
-    fee: float,
-    vol: np.ndarray,
-    held: np.ndarray | None = None,
-) -> np.ndarray:
-    c = proc.construction
-    bars, cadence = (_bars(c['vol_days'], proc.interval), c['rebalance'])
-    halflife = _halflife(c, stores.bars_per_day(proc.interval))
-    start = max(0, i0 - bars) if c['kind'] == 'vol_target' else i0
-    P, F = (panel.close[start : i1 + 1, members], panel.funding[i0:i1, members])
-    ret = np.nan_to_num(P[1:] / P[:-1] - 1)
-    h, entry, equity, out = np.zeros(len(members)), np.zeros(len(members)), 1.0, [1.0]
-    rows = i1 - i0 + 1
-    ts = np.arange(i0, i1 + 1)
-    X = np.ascontiguousarray(X[:rows, members])
-    inv_all = np.ascontiguousarray(_inverse(vol[i0 : i1 + 1, members]))
-    inv_all[~_trading(panel, members, ts[:, None])] = 0.0
-    fees = panel.fees(fee, members)
-    shorting = bool((X < 0).any())
-    due = np.ones(rows, dtype=bool)
-    if cadence != 'bar':
-        period = _period(panel.grid[i0 : i1 + 1], cadence)
-        due[1:] = period[1:] != period[:-1]
-    side = np.sign(X)
-    due[1:] |= (side[1:] != side[:-1]).any(axis=1)
-    at = i0
-    for t, rebalance in enumerate(due[at - i0 :].tolist(), at):
-        x = X[t - i0]
-        if rebalance:
-            inv = inv_all[t - i0]
-            base = x * inv
-            gross = np.abs(base).sum()
-            target = base / gross if gross > 0 else base
-            book_vol = _book_vol(ret, t - start, bars, target, proc.interval, halflife)
-            target = target * (min(1.0, c['target_vol_pct'] / 100 / book_vol) if book_vol > 0 else 1.0)
-            target = _capped(proc, target)
-            target, remaining = _weight_trade(target, h, fees)
-            equity *= remaining
-            if shorting:
-                entry = np.where((target < 0) & (h >= 0), P[t - start], entry)
-            h = target
-        if held is not None:
-            held[t - i0] = h
-        if t == i1:
-            break
-        h, equity = _drift(h, equity, ret[t - start], F[t - i0], P, t - start, entry if shorting else None)
-        if equity <= 0:
-            return np.array(out + [0.0] * (i1 - t))
-        out.append(equity)
-    return np.array(out)
-
-
 def legs(
     proc: Procedure,
     panel: Panel,
@@ -717,7 +626,7 @@ def legs(
             moved = new != target
             if np.count_nonzero(moved):
                 book = np.where(moved, new, h)
-                filled, remaining = _weight_trade(book, h, fees)
+                filled, remaining = _weight_trade(panel, book, h, fees)
                 equity *= remaining
                 if shorting:
                     entry = np.where((filled < 0) & (h >= 0), P[t - i0], entry)
@@ -727,66 +636,6 @@ def legs(
         if t == i1:
             break
         h, equity = _drift(h, equity, ret[t - i0], F[t - i0], P, t - i0, entry if shorting else None)
-        if equity <= 0:
-            return np.array(out + [0.0] * (i1 - t))
-        out.append(equity)
-    return np.array(out)
-
-
-def slot_weights(
-    proc: Procedure,
-    panel: Panel,
-    X: np.ndarray,
-    i0: int,
-    i1: int,
-    members: np.ndarray,
-    fee: float,
-    vol: np.ndarray,
-    share: np.ndarray | None,
-    held: np.ndarray | None = None,
-) -> np.ndarray:
-    c = proc.construction
-    K, bars, cadence, band = (c['slots'], _bars(c['vol_days'], proc.interval), c['rebalance'], c['band_pct'] / 100)
-    halflife = _halflife(c, stores.bars_per_day(proc.interval))
-    start = max(0, i0 - bars)
-    P, F = (panel.close[start : i1 + 1, members], panel.funding[i0:i1, members])
-    ret = np.nan_to_num(P[1:] / P[:-1] - 1)
-    h, side, entry, equity, out = (np.zeros(len(members)), np.zeros(len(members)), np.zeros(len(members)), 1.0, [1.0])
-    exposures, trading = (X[: i1 - i0 + 1][:, members], _live(panel, members, i0, i1))
-    at = i0
-    for t in range(at, i1 + 1):
-        x, live = (exposures[t - i0], trading[t - i0])
-        before = side.copy()
-        keep = live & (np.sign(x) == side)
-        side = np.where(keep, side, 0.0)
-        free = K - np.count_nonzero(side)
-        if free:
-            want = np.flatnonzero((side == 0) & (x != 0) & live)
-            if len(want) > free:
-                want = want[_queue(proc, panel, t, members[want], x[want])[:free]]
-            side[want] = np.sign(x[want])
-        changed = side != before
-        resumed = False
-        if _due(panel, t, i0, cadence) or changed.any() or resumed:
-            inv = _inverse(vol[t, members]) * (side != 0)
-            base = side * inv / inv.sum() * np.count_nonzero(side) / K if inv.sum() > 0 else side / K
-            book_vol = _book_vol(ret, t - start, bars, base, proc.interval, halflife)
-            scale = min(1.0, c['target_vol_pct'] / 100 / book_vol) if book_vol > 0 else 1.0
-            if c['breadth_days']:
-                scale *= _breadth_scale(share[t], c['breadth_floor_pct'], c['breadth_full_pct'])
-            target = _capped(proc, base * scale)
-            new = np.where(changed | (np.abs(target - h) >= band), target, h)
-            if np.abs(new).sum() > 1 + 1e-12:
-                new = target
-            new, remaining = _weight_trade(new, h, panel.fees(fee, members))
-            equity *= remaining
-            entry = np.where((new < 0) & (h >= 0), P[t - start], entry)
-            h = new
-        if held is not None:
-            held[t - i0] = h
-        if t == i1:
-            break
-        h, equity = _drift(h, equity, ret[t - start], F[t - i0], P, t - start, entry)
         if equity <= 0:
             return np.array(out + [0.0] * (i1 - t))
         out.append(equity)
@@ -1018,7 +867,7 @@ def traded_to(
     shorting = bool((W < 0).any())
     for t in range(at, i1 + 1):
         target = W[t - i0]
-        target, remaining = _weight_trade(target, h, fees)
+        target, remaining = _weight_trade(panel, target, h, fees)
         equity *= remaining
         if shorting:
             entry = np.where(target < 0, np.where(h >= 0, P[t - i0], entry), 0.0)
@@ -1510,6 +1359,223 @@ def slots(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, member
         equity = cash + worth
         if incoming is not None and gone:
             incoming.losses.add(r + 1)
+        if equity <= 0:
+            return np.array(out + [0.0] * (i1 - t))
+        out.append(equity)
+    return np.array(out) if run is None else run.end(out, held, incoming)
+
+
+def _trading(panel: Panel, members: np.ndarray, t, *, at_close: bool = False) -> np.ndarray:
+    """Causal replay and prospective ranks trade at the observed close. Legacy books use next-bar survival.
+    ``t`` is one boundary, or a column of them for a row each."""
+    if at_close or panel.observed is not None or panel.trading is not None:
+        return _at_close(panel, members, t)
+    return panel.last[members] >= np.minimum(t + 1, len(panel.grid) - 1)
+
+
+def _weight_trade(panel: Panel, target: np.ndarray, held: np.ndarray, fees, *, live: np.ndarray | None = None,
+                  limit: float = 1.0) -> tuple[np.ndarray, float]:
+    """Trade executable columns and preserve frozen notionals through the payment of fees."""
+    # A later listing can add an empty column. It cannot change the fee equation for earlier trades.
+    if live is None or live.all() or (panel.trading is not None and (live | ((target == 0) & (held == 0))).all()):
+        return target, 1 - _charge(np.abs(target - held), fees)
+    if not live.any():
+        return held, 1.0
+    filled, capital, _ = _partial_trade(target, held, fees, live, limit, 1.0)
+    return filled / capital, capital
+
+
+def _drift(h: np.ndarray, equity: float, ret_t: np.ndarray, F_t: np.ndarray, P: np.ndarray, t: int,
+           entry: np.ndarray | None, guard=None, *,
+           incoming: _Incoming | None = None, row: int = 0, settled: np.ndarray | None = None) -> tuple[np.ndarray, float]:
+    """Weights ``h`` held from boundary ``t`` to ``t + 1``: the weights and equity there.
+
+    A short is liquidated on 1x isolated margin once its market closes at twice the price it
+    opened at: its loss stops there, and it holds nothing until the book trades it again.
+    ``entry`` is None for a book that never holds a short.
+    """
+    gone, r = None, ret_t
+    mark = P[t + 1]
+    if settled is not None:
+        # Value the old quantity before any purchase at this boundary's (possibly reopened) close.
+        paid = settled > 0
+        mark = np.where(paid, settled, mark)
+        r = ret_t.copy()
+        r[paid] = np.nan_to_num(settled[paid] / P[t, paid] - 1)
+    if entry is not None and np.count_nonzero(h < 0):
+        with np.errstate(invalid='ignore'):
+            gone = (h < 0) & (entry > 0) & (mark >= LIQUIDATION * entry)
+        if not np.count_nonzero(gone):
+            gone = None
+        else:
+            if guard is not None:
+                guard.stopped |= gone
+            r = np.where(gone, LIQUIDATION * entry / P[t] - 1, r)
+    step = h @ r - h @ F_t
+    if incoming is not None and step <= -1:
+        return np.zeros_like(h), 0.0
+    marked = h * (1 + r) / (1 + step)
+    if gone is not None:
+        marked = np.where(gone, 0.0, marked)
+        if incoming is not None:
+            incoming.losses.add(row)
+    if settled is not None:
+        # The payout is already in the price return. It leaves no position to sell and bears no exit fee.
+        marked[paid] = 0.
+    return marked, equity * (1 + step)
+
+
+def weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, members: np.ndarray, fee: float,
+                   vol: np.ndarray, held: np.ndarray | None = None, *, incoming: _Incoming | None = None,
+                   guard=None, run=None) -> np.ndarray:
+    c = proc.construction
+    bars, cadence = _bars(c['vol_days'], proc.interval), c['rebalance']
+    halflife = _halflife(c, stores.bars_per_day(proc.interval))
+    start = max(0, i0 - bars) if c['kind'] == 'vol_target' else i0
+    P, F = panel.close[start:i1 + 1, members], panel.funding[i0:i1, members]
+    ret = np.nan_to_num(P[1:] / P[:-1] - 1)
+    h, side_held, entry, equity, out = np.zeros(len(members)), None, np.zeros(len(members)), 1.0, [1.0]
+    rows = i1 - i0 + 1
+    ts = np.arange(i0, i1 + 1)
+    X = np.ascontiguousarray(X[:rows, members])
+    obs = None if panel.observed is None else np.ascontiguousarray(panel.observed[ts[:, None], members])
+    inv_all = np.ascontiguousarray(_inverse(vol[i0:i1 + 1, members]))
+    inv_all[~(obs if obs is not None else _trading(panel, members, ts[:, None]))] = 0.0
+    fees = panel.fees(fee, members, proc.costs, i0)
+    shorting = bool((X < 0).any())
+    # The closes that trade whatever the book holds: the cadence's, a market seen again, and, without the
+    # squeeze guard (which reads the holdings), a side that changed.
+    due = np.ones(rows, dtype=bool)
+    if cadence != 'bar':
+        period = _period(panel.grid[i0:i1 + 1], cadence)
+        due[1:] = period[1:] != period[:-1]
+    if obs is not None:
+        due[1:] |= (obs[1:] & ~panel.observed[ts[:-1, None], members]).any(axis=1)
+        for t, paid in panel.payouts.items():
+            if i0 < t <= i1 and (obs[t - i0] & (paid[members] > 0)).any():
+                due[t - i0] = True
+    if guard is None:
+        side = np.sign(X)
+        if obs is not None:  # an unobserved market keeps the side it last had
+            seen = np.maximum.accumulate(np.where(obs, np.arange(1, rows + 1)[:, None], 0), axis=0)
+            side = np.take_along_axis(np.vstack([np.zeros((1, len(members))), side]), seen, axis=0)
+        due[1:] |= (side[1:] != side[:-1]).any(axis=1)
+    at = i0
+    if run is not None and run.state is not None:
+        at, out, (h, side_held, entry, equity) = run.at, run.carry(held, incoming), run.state
+    for t, rebalance in enumerate(due[at - i0:].tolist(), at):
+        if run is not None:
+            run.keep(t, h, side_held, entry, equity)
+        x, live = X[t - i0], None if obs is None else obs[t - i0]
+        if guard is not None:
+            x = guard.wants(x, h, entry, P[t - start], live, row=t)
+            side = np.where(live, np.sign(x), 0.0 if side_held is None else side_held)
+            rebalance = rebalance or (side != side_held).any()
+        if rebalance:
+            inv = inv_all[t - i0]
+            if c['kind'] == 'inverse_vol':
+                total = inv.sum()
+                target = x * inv / total if total > 0 else np.zeros(len(members))
+            else:
+                base = x * inv
+                gross = np.abs(base).sum()
+                target = base / gross if gross > 0 else base
+                book_vol = _book_vol(ret, t - start, bars, target, proc.interval, halflife)
+                target = target * (min(1.0, c['target_vol_pct'] / 100 / book_vol) if book_vol > 0 else 1.0)
+            target = _capped(proc, target)
+            target, remaining = _weight_trade(panel, target, h, fees, live=live)
+            equity *= remaining
+            if shorting:
+                entry = np.where((target < 0) & (h >= 0), P[t - start], entry)
+            if incoming is not None:
+                incoming.record(t - i0, h, target)
+            h = target
+            if guard is not None:
+                side_held = side
+        if held is not None:
+            held[t - i0] = h
+        if t == i1:
+            break
+        if panel.strict:
+            panel.require_valued(t, members[h != 0])
+        h, equity = _drift(h, equity, ret[t - start], F[t - i0], P, t - start, entry if shorting else None, guard,
+                           incoming=incoming, row=t + 1 - i0, settled=panel.settled(t + 1, members))
+        if equity <= 0:
+            return np.array(out + [0.0] * (i1 - t))
+        out.append(equity)
+    return np.array(out) if run is None else run.end(out, held, incoming)
+
+
+def slot_weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, members: np.ndarray, fee: float,
+                    vol: np.ndarray, share: np.ndarray | None, held: np.ndarray | None = None, *,
+                    incoming: _Incoming | None = None, guard=None, run=None) -> np.ndarray:
+    c = proc.construction
+    K, bars, cadence, band = c['slots'], _bars(c['vol_days'], proc.interval), c['rebalance'], c['band_pct'] / 100
+    halflife = _halflife(c, stores.bars_per_day(proc.interval))
+    start = max(0, i0 - bars)
+    P, F = panel.close[start:i1 + 1, members], panel.funding[i0:i1, members]
+    ret = np.nan_to_num(P[1:] / P[:-1] - 1)
+    h, side, entry, equity, out = np.zeros(len(members)), np.zeros(len(members)), np.zeros(len(members)), 1.0, [1.0]
+    exposures, trading = X[:i1 - i0 + 1][:, members], _live(panel, members, i0, i1)
+    at = i0
+    if run is not None and run.state is not None:
+        at, out, (h, side, entry, equity) = run.at, run.carry(held, incoming), run.state
+    # The inverse at a close uses only its own row. Start at the first rebalance after a resume.
+    step, stop = max(1, VOL_BLOCK // max(1, len(members))), at
+    fees = None
+    for t in range(at, i1 + 1):
+        if run is not None:
+            run.keep(t, h, side, entry, equity)
+        x, live = exposures[t - i0], trading[t - i0]
+        if guard is not None:
+            x = guard.wants(x, h, entry, P[t - start], live, row=t)
+        if t in panel.payouts:
+            side = np.where(panel.payouts[t][members], 0., side)
+        before = side.copy()
+        keep = live & (np.sign(x) == side)
+        if panel.observed is not None:
+            keep |= ~live
+        side = np.where(keep, side, 0.0)
+        free = K - np.count_nonzero(side)
+        if free:
+            want = np.flatnonzero((side == 0) & (x != 0) & live)
+            if len(want) > free:
+                want = want[_queue(proc, panel, t, members[want], x[want])[:free]]
+            side[want] = np.sign(x[want])
+        changed = side != before
+        resumed = panel.observed is not None and t > i0 and (live & ~panel.observed[t - 1, members]).any()
+        if _due(panel, t, i0, cadence) or changed.any() or resumed:
+            if t >= stop:
+                first, stop = t, min(t + step, i1 + 1)
+                inverse = _inverse(vol[first:stop, members])
+            inv = inverse[t - first] * (side != 0)
+            total = inv.sum()
+            base = side * inv / total * np.count_nonzero(side) / K if total > 0 else side / K
+            book_vol = _book_vol(ret, t - start, bars, base, proc.interval, halflife)
+            scale = min(1.0, c['target_vol_pct'] / 100 / book_vol) if book_vol > 0 else 1.0
+            if c['breadth_days']:
+                scale *= _breadth_scale(share[t], c['breadth_floor_pct'], c['breadth_full_pct'])
+            target = _capped(proc, base * scale)
+            new = np.where(changed | (np.abs(target - h) >= band), target, h)
+            if np.abs(new).sum() > 1 + 1e-12:  # a drifted full book sums to 1 give or take a rounding
+                new = target
+            if fees is None:
+                fees = panel.fees(fee, members, proc.costs, i0)
+            new, remaining = _weight_trade(panel, new, h, fees,
+                                            live=None if panel.observed is None else live)
+            equity *= remaining
+            entry = np.where((new < 0) & (h >= 0), P[t - start], entry)
+            if incoming is not None:
+                incoming.record(t - i0, h, new)
+            h = new
+        if held is not None:
+            held[t - i0] = h
+        if t == i1:
+            break
+        if panel.strict:
+            panel.require_valued(t, members[h != 0])
+        h, equity = _drift(h, equity, ret[t - start], F[t - i0], P, t - start, entry, guard,
+                           incoming=incoming, row=t + 1 - i0, settled=panel.settled(t + 1, members))
         if equity <= 0:
             return np.array(out + [0.0] * (i1 - t))
         out.append(equity)
