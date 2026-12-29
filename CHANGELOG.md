@@ -1,5 +1,12 @@
 # What's new
 
+## 3.55.3 · Replay short positions with fewer checks
+
+For a fixed set of target weights, the reader can skip tracking a short's
+entry price when every close is present and the price stays below twice
+even the lowest possible entry. At the boundary it still checks for a
+liquidation. Positions, fees and funding use the same rules.
+
 ## 3.55.2 · Replay daily returns and signals faster
 
 The reader now calculates daily returns together, starting from the last

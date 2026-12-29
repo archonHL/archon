@@ -1677,13 +1677,26 @@ def traded_to(panel: Panel, W: np.ndarray | Callable, i0: int, i1: int, members:
     fees = panel.fees(fee, members, costs, i0)
     h, entry, equity, out, at = np.zeros(len(members)), np.zeros(len(members)), 1.0, [1.0], i0
     shorting = callable(W) or bool((W < 0).any())
+    observed = panel.observed
+    if (run is None and guard is None and not band and not callable(W) and W.size <= VOL_BLOCK
+            and observed is not None and observed[i0:i1 + 1, members].all()):
+        # Every order fills. Each uninterrupted short can only enter at one of its own closes.
+        observed = None
+        if shorting and not panel.payouts:
+            cols, rows = np.nonzero((W[:-1] < 0).T)
+            if len(rows):
+                starts = np.r_[0, 1 + np.flatnonzero((np.diff(rows) != 1) | (np.diff(cols) != 0))]
+                low = np.minimum.reduceat(P[rows, cols], starts)
+                high = np.maximum.reduceat(P[rows + 1, cols], starts)
+                # Keep tracking entries if even one run could liquidate at its cheapest entry.
+                shorting = not (high < LIQUIDATION * low).all()
     if run is not None and run.state is not None:
         at, out, (h, entry, equity) = run.at, run.carry(held, incoming), run.state
     for t in range(at, i1 + 1):
         if run is not None:
             run.keep(t, h, entry, equity)
         target = W(t - i0, h, entry) if callable(W) else W[t - i0]
-        live = None if panel.observed is None else panel.observed[t, members]
+        live = None if observed is None else observed[t, members]
         if guard is not None:
             target = guard.wants(target, h, entry, P[t - i0], live, row=t)
         if band:
