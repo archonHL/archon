@@ -1737,6 +1737,7 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
     turn = panel.grid[i0:i1 + 1] // stores.width_ms(proc.interval) % K
     fees = panel.fees(fee, members, proc.costs, i0)
     h, entry, equity, out = (np.zeros((K, len(members))), np.zeros((K, len(members))), np.full(K, 1 / K), [1.0])
+    batch = not panel.strict and hasattr(np, 'vecdot')
     for r in range(rows):
         targets = h.copy()
         targets[turn[r] if r else slice(None)] = H[r]
@@ -1751,7 +1752,7 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
         targets[over] *= (most / gross[over])[:, None]
         live = None if panel.observed is None else panel.observed[i0 + r, members]
         trade = equity > 0
-        if r and live is None:
+        if r and (live is None or live.all()):
             changed = (targets != h).any(axis=1)
             changed[turn[r]] = True
             trade &= changed
@@ -1766,13 +1767,20 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
         if r == rows - 1:
             break
         settled = panel.settled(i0 + r + 1, members)
-        for q in range(K):
-            if equity[q] > 0:
+        with np.errstate(invalid='ignore'):
+            liquidated = ((h < 0) & (entry > 0) & (P[r + 1] >= LIQUIDATION * entry)).any()
+        if batch and settled is None and (not liquidated) and (equity > 0).all():
+            growth = 1 + (np.vecdot(h, ret[r]) - np.vecdot(h, F[r]))
+            h *= 1 + ret[r]
+            h /= growth[:, None]
+            equity *= growth
+        else:
+            for q in np.flatnonzero(equity > 0):
                 if panel.strict:
                     panel.require_valued(i0 + r, members[h[q] != 0])
                 h[q], equity[q] = _drift(h[q], equity[q], ret[r], F[r], P, r, entry[q], settled=settled)
-            if equity[q] <= 0:
-                h[q], equity[q] = (0.0, 0.0)
+        wiped = equity <= 0
+        h[wiped], equity[wiped] = (0.0, 0.0)
         out.append(float(equity.sum()))
     return np.array(out)
 

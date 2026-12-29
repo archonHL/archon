@@ -1,5 +1,12 @@
 # What's new
 
+## 3.55.4 · Replay staggered positions faster
+
+When every close is present, the reader skips a trade for a group whose
+weights stay the same outside its turn. It can also update several groups
+at once, keeping price returns and funding in the same order. Older
+versions of NumPy still calculate each group separately.
+
 ## 3.55.3 · Replay short positions with fewer checks
 
 For a fixed set of target weights, the reader can skip tracking a short's
