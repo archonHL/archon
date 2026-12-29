@@ -254,19 +254,23 @@ def equal_book(panel: Panel, X: np.ndarray | None, i0: int, i1: int, members: np
     values = _sleeve_values(P, F, xs[:-1], fees, paid, end_marks)
     # REPLAY_VERSION leaves a short uncapped at the last close it is given, when it is the book's first.
     if cap and ((xs[:-1] if panel.trading is None else xs) < 0).any():
-        for t, k in np.argwhere(xs < 0):
-            total = values[t].sum()
-            if t and xs[t, k] == xs[t - 1, k] and (paid is None or t != paid[k]):
+        # A cap at t changes the following interval, never a sleeve's value at t.
+        # Sum in the original market order, after every earlier cap has settled.
+        for t, row in enumerate(xs):
+            shorts, = (row < 0).nonzero()
+            if not len(shorts) or (total := values[t].sum()) <= 0:
                 continue
-            if total <= 0 or xs[t, k] * values[t, k] / total >= -cap * (1 + 1e-12):
-                continue
-            end = t + 1 + int(np.argmax(np.append(xs[t + 1:, k] != xs[t, k], True)))
-            if paid is not None and t < paid[k] < end:
-                end = paid[k]
-            xs[t:end, k] *= cap / -(xs[t, k] * values[t, k] / total)
-            values[:, k] = _sleeve_values(P[:, [k]], F[:, [k]], xs[:-1, [k]],
-                                          fees if np.ndim(fees) == 0 else fees[[k]], None if paid is None else paid[[k]],
-                                          end_marks[:, [k]])[:, 0]
+            within = row[shorts] * values[t, shorts] / total >= -cap * (1 + 1e-12)
+            for k in shorts[~within]:
+                if t and row[k] == xs[t - 1, k] and (paid is None or t != paid[k]):
+                    continue
+                end = t + 1 + int(np.argmax(np.append(xs[t + 1:, k] != row[k], True)))
+                if paid is not None and t < paid[k] < end:
+                    end = paid[k]
+                xs[t:end, k] *= cap / -(row[k] * values[t, k] / total)
+                values[:, k] = _sleeve_values(P[:, [k]], F[:, [k]], xs[:-1, [k]],
+                                              fees if np.ndim(fees) == 0 else fees[[k]],
+                                              None if paid is None else paid[[k]], end_marks[:, [k]])[:, 0]
     if held is not None:
         notional = xs * values
         if paid is not None:

@@ -1,5 +1,11 @@
 # What's new
 
+## 3.53.1 · Reuse a portfolio's value at each close
+
+When several short positions open together, the reader adds up the
+portfolio once to check their limits. It keeps the same market order,
+position limits and tie breaks.
+
 ## 3.53.0 · Replay staggered decisions
 
 A closed long strategy can divide its capital into groups that take turns

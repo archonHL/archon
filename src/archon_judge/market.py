@@ -1630,12 +1630,14 @@ def _scaled_book(proc, panel, i0, i1, members, fee, C, H, days, private_cash, he
 
 def top_weights(w: np.ndarray, n: int) -> np.ndarray:
     out = np.zeros_like(w)
-    for sign in (1.0, -1.0):
-        side = np.flatnonzero(np.sign(w) == sign)
+    for sign, mask in ((1.0, w > 0), (-1.0, w < 0)):
+        side, = mask.nonzero()
         if not len(side):
             continue
-        keep = side[np.argsort(-np.abs(w[side]), kind='stable')[:n]]
-        out[keep] = np.minimum(np.abs(w[keep]) * np.abs(w[side]).sum() / np.abs(w[keep]).sum(), 1.0) * sign
+        sizes = np.abs(w[side])
+        keep = (-sizes).argsort(kind='stable')[:n]
+        largest = sizes[keep]
+        out[side[keep]] = np.minimum(largest * sizes.sum() / largest.sum(), 1.0) * sign
     return out
 
 
