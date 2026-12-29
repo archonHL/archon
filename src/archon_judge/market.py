@@ -174,6 +174,8 @@ class Panel:
 def _path(family: str, params: dict, closes: np.ndarray, start: int) -> list[float]:
     if family == 'breakout':
         return breakout.exposure_path(closes, n=params['n'], start=start)
+    if family == 'breakout-trail':
+        return exposure_path(closes, n=params['n'], trail_pct=params['trail_pct'], start=start)
     if family == 'hold':
         return [1.0] * (len(closes) - start)
     if family == 'sma-cross':
@@ -1517,3 +1519,33 @@ def _as_traded(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, m
         if gaps.any():
             X = np.where(gaps, 0.0, X)
     return short_rules(proc, panel, X, i0)
+
+
+def exposure_path(closes: Sequence[float], *, n: int, trail_pct: float, start: int) -> list[float]:
+    """From a flat seed, enter at a channel high and exit below the SMA or at the closing trail.
+
+    Reconstruct from the market's original seed to retain the peak across windows.
+    An exit resets the peak and cannot re-enter until a later close qualifies as a channel high.
+    """
+    if isinstance(trail_pct, bool) or not math.isfinite(trail_pct) or not 0 < trail_pct < 100:
+        raise breakout.RuleError('trail_pct must be above 0 and below 100')
+    if n < 2 or start < n - 1:
+        raise breakout.RuleError('a trailing breakout needs n >= 2 and a start outside its warmup')
+    if start >= len(closes):
+        return []
+    c = np.asarray(closes, dtype=float)
+    enter, leave = breakout.triggers(c, start, n)  # ``signal_at``'s two decisions, for every bar at once
+    keep = 1 - trail_pct / 100
+    path: list[float] = []
+    peak: float | None = None
+    for close, enters, leaves in zip(c[start:].tolist(), enter.tolist(), leave.tolist()):
+        if peak is None:
+            if enters:
+                peak = close
+        else:
+            if close > peak:
+                peak = close
+            if leaves or close <= peak * keep:
+                peak = None
+        path.append(0.0 if peak is None else 1.0)
+    return path

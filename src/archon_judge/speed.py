@@ -87,6 +87,7 @@ def _panel_fixture():
     close[24::19, 1] *= 1.75
     close[19::13, 2] *= 1.5
     close[24, 0] = close[23, 0]
+    close[40:47, 0] = [90, 90, 100, 120, 114, 115, 120]  # Touch the 5% trail above the moving average.
     traded = np.isfinite(close)
     traded[24, 0] = False
     return SimpleNamespace(interval='1d', names=('A', 'BTC', 'B'), close=close, first=[4, 0, 0],
@@ -101,7 +102,7 @@ def panel_reference(proc, params, data):
 def _panel_time(panel, candidate, repeats):
     # These examples read aligned closes. Reversing prices cannot stand in for a short burst.
     examples = [('burst', dict(k=1.25, hold=3, z_days=5, trigger=t)) for t in ('own', 'btc', 'either')]
-    examples.extend([('hold', dict(n=3)),
+    examples.extend([('hold', dict(n=3)), ('breakout-trail', dict(n=6, trail_pct=5.)),
                      ('revert', dict(stretch='z', scope='relative', n=6, entry=.75, exit=.25, hold=4))])
     warm_days = 7
     rows, cols = panel.close.shape
@@ -129,7 +130,8 @@ def _panel_time(panel, candidate, repeats):
 
     def run(function, cases):
         for name, params in cases:
-            proc = market.Procedure(name, panel.interval, (params.copy(),), 'calmar', {'kind': 'equal'}, warm_days, 'long')
+            proc = market.Procedure(name, panel.interval, (params.copy(),), 'calmar', {'kind': 'equal'}, warm_days, 'long',
+                                    replay=5 if name == 'breakout-trail' else 0)
             data = SimpleNamespace(names=names, venue='hyperliquid',
                                    **{k: None if v is None else v.view() for k, v in inputs.items()})
             result = np.asarray(function(proc, params.copy(), data))

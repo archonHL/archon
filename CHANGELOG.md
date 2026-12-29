@@ -1,5 +1,10 @@
 # What's new
 
+## 3.40.0 · Replay a breakout with a trailing exit
+
+The reader can follow a rule 5 breakout from entry through the highest close and its
+trailing exit. The speed comparison includes an example that reaches the exit price exactly.
+
 ## 3.39.0 · Build a study from closes and funding
 
 `study.source` pairs each price move with the funding paid over the same

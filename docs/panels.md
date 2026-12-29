@@ -89,7 +89,7 @@ interval in every part. It stops if the registration, record lines or required m
 
 Rule 5 also carries the strategy from its earlier boundary. The reader supports long, equal-weight
 strategies on Hyperliquid perpetuals with fixed charges. The strategy can hold, trade a
-breakout, follow a simple moving average, trade a moving average crossover, follow momentum,
+breakout with or without a trailing exit, follow a simple moving average, trade a moving average crossover, follow momentum,
 trade mean reversion or buy after a sharp rise. It can name markets and wait one bar before trading.
 
 A portfolio can combine these strategies at the same interval. Each part, called a sleeve,
@@ -112,6 +112,12 @@ With `liquid`, the strategy selects the eligible markets with the highest averag
 over the specified number of days through the window's first close. The reader needs those
 values in the archive. If a market traded before a forced payout in the same bar, the trade
 counts toward the average. The payout price cannot be used to open a position.
+
+For a trailing breakout (`breakout-trail`), `n` sets the channel and moving average length.
+The rule enters at a channel high. It tracks the highest closing price since entry,
+including across a half-year boundary. It exits when the close falls below the moving
+average or drops by at least `trail_pct` percent from that high. With a high of 120 and
+a 5% trail, a close of 114 triggers the exit. A later entry starts a new high.
 
 For a moving average crossover (`sma-cross`), each candidate has two lengths in bars,
 `fast` and `slow`. Both must be integers of at least two bars, with `fast` shorter than

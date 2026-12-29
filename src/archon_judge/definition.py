@@ -64,6 +64,7 @@ SCHEMA = {
 }
 FAMILIES = {
     'breakout': ('n',),
+    'breakout-trail': ('n', 'trail_pct'),
     'momentum': ('n',),
     'sma': ('n',),
     'sma-cross': ('fast', 'slow'),
@@ -145,15 +146,15 @@ class Procedure:
                     or self.construction.keys() - {'kind', *CONSTRUCTIONS['sleeves'], 'halflife_days'}):
                 raise ProcedureError('replay 5 needs a single layer of long equal rules')
         elif self.replay and (
-            self.family not in ('hold', 'breakout', 'sma', 'sma-cross', 'momentum', 'revert', 'burst')
+            self.family not in ('hold', 'breakout', 'breakout-trail', 'sma', 'sma-cross', 'momentum', 'revert', 'burst')
             or self.construction != {'kind': 'equal'} or self.sides != 'long'
             or self.classes or self.sleeves or self.shorts
             or any(not isinstance(m, str) or not re.fullmatch(r'(?:[a-z0-9]{1,10}:)?[a-zA-Z0-9_.-]{1,20}', m)
                    or self.store and ':' in m for m in self.markets)
         ):
-            raise ProcedureError('replay 5 needs a long equal hold, breakout, sma, sma-cross, momentum, revert or burst')
-        if self.family == 'sma-cross' and not self.replay:
-            raise ProcedureError('sma-cross needs replay 5')
+            raise ProcedureError('replay 5 needs a supported long equal rule')
+        if self.family in ('sma-cross', 'breakout-trail') and not self.replay:
+            raise ProcedureError(f'{self.family} needs replay 5')
         if self.family not in FAMILIES:
             raise ProcedureError(f'unknown family {self.family!r}')
         if self.metric not in METRICS or self.sides not in SIDES:
@@ -185,6 +186,8 @@ class Procedure:
                     )
             if self.family == 'sma-cross' and cell['fast'] >= cell['slow']:
                 raise ProcedureError(f'{cell}: the fast average must be shorter than the slow one')
+            if self.family == 'breakout-trail' and cell['trail_pct'] >= 100:
+                raise ProcedureError(f'{cell}: trail_pct must be above 0 and below 100')
             if self.family == 'revert' and not (
                 cell['exit'] < cell['entry'] and (cell['stretch'] != 'rsi' or cell['entry'] <= 50)
             ):
