@@ -1,5 +1,11 @@
 # What's new
 
+## 3.45.0 · Check a book against a separate market archive
+
+Add [`--panel`](docs/record.md#check-the-market-data) to a receipt replay to compare
+prices, funding, trading flags, payouts and fees. This catches differences even in
+markets the book never held.
+
 ## 3.44.1 · Count a revealed entry once
 
 The reader now refuses a record that reveals the same entry under two

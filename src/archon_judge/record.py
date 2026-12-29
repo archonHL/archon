@@ -113,7 +113,7 @@ def _receipt_line(item: dict, kind: str) -> dict:
     return row
 
 
-def _replay_receipt(opened, closed, report, posts, *, hold=False):
+def _replay_receipt(opened, closed, report, posts, *, hold=False, snapshot=None):
     """Check the published inputs and the two cost curves, without trusting the report for the clock or fees."""
     if closed['store'] != 'public-book' or not isinstance(posts, bytes) or not isinstance(report, bytes):
         raise RecordError('supply both the report and the post log for a completed public book')
@@ -143,17 +143,26 @@ def _replay_receipt(opened, closed, report, posts, *, hold=False):
     if fingerprint(result['curves']) != fingerprint(replay['curves']):
         raise RecordError('the reported equity differs from the book replay')
     evidence = dict(verified_closes=len(bars), verified_posts=len(log['posts']))
-    if hold:
+    if hold or snapshot is not None:
         if 'markets' not in closed['body']:
-            raise RecordError('the hold comparison needs markets named in the entry')
-        from .panel import compare_hold
+            raise RecordError('the comparison needs markets named in the entry')
+        from . import panel
 
-        evidence.update(compare_hold(names, closed['body']['interval'], bars, fees, replay))
+        interval = closed['body']['interval']
+        if snapshot is not None:
+            expected = dict(markets=names, interval=interval, bars=bars, extra_fee_bps=fees)
+            try:
+                evidence['market_window'] = panel.verify(*snapshot, expected=expected)['window']
+            except ValueError as exc:
+                raise RecordError(f'market comparison failed: {exc}') from None
+        if hold:
+            evidence.update(panel.compare_hold(names, interval, bars, fees, replay))
     return evidence
 
 
 def verify_receipt(timeline: dict, *, history: bytes | None = None,
-                   report: bytes | None = None, posts: bytes | None = None, hold: bool = False) -> dict:
+                   report: bytes | None = None, posts: bytes | None = None, hold: bool = False,
+                   snapshot: tuple[dict, Path] | None = None) -> dict:
     """Check the three published lines of one completed outside trial, including any direct links."""
     try:
         if (not isinstance(timeline, dict)
@@ -184,10 +193,10 @@ def verify_receipt(timeline: dict, *, history: bytes | None = None,
         submission_counts(rows)
         if _submission_time(closed['written_utc']) > datetime.now(timezone.utc):
             raise RecordError('the recorded close is still in the future')
-        if report is None and posts is None and not hold:
+        if report is None and posts is None and not hold and snapshot is None:
             evidence, pending = {}, ['wallet_signature', 'report', 'posts']
         else:
-            evidence = _replay_receipt(opened, closed, report, posts, hold=hold)
+            evidence = _replay_receipt(opened, closed, report, posts, hold=hold, snapshot=snapshot)
             pending = ['wallet_signature', 'post_signatures', 'arrival_times', 'market_data']
     except RecordError:
         raise

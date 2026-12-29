@@ -1,4 +1,4 @@
-"""Check both market fingerprints of a closed trial. Read only its scored dates for a supplied book."""
+"""Check a closed trial's market archive and read the dates of a supplied book."""
 from __future__ import annotations
 
 import hashlib
@@ -136,7 +136,8 @@ def _inputs(data, count):
 
 
 def verify(timeline: dict, path: Path, targets: dict | None = None, *,
-           procedure: bool = False, history: bool = False, selection: bool = False, screen: dict | None = None) -> dict:
+           procedure: bool = False, history: bool = False, selection: bool = False, screen: dict | None = None,
+           expected: dict | None = None) -> dict:
     """Authenticate the two streams once for both the reader's book and the original trial."""
     try:
         opened, closed, start, end, written = _trial(timeline)
@@ -171,7 +172,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
               'bars': last - first, 'record_lines': 2 if 'line' in closed else 0,
               'procedure_verified': 'procedure' in timeline, **evidence}
     history = history or screen is not None
-    if (execution is not None and targets is not None
+    if (execution is not None and (targets is not None or expected is not None)
             and (not result['record_lines'] or closed.get('market_archive') is not True)):
         raise ValueError('replay 5 needs both original lines and confirmed funding coverage')
     if procedure or history or selection:
@@ -196,14 +197,29 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
             if 'selection' in opened:
                 result['selection'] = fit.selected(proc, prices, version, opened, screen,
                                                    daily_spx=timeline.get('daily_spx'))
-    if targets is None:
+    if expected is not None:
+        if targets is not None or execution is None or interval != expected['interval']:
+            raise ValueError('supply a rule 5 archive at the book interval')
+        # The archive can cover more dates than its own paper. Match the whole outside trial.
+        reported = expected['bars']
+        first = bisect_left(times, reported[0]['ms'])
+        last = first + len(reported) - 1
+        if last >= count or any(times[i] != bar['ms'] for i, bar in enumerate(reported, first)):
+            raise ValueError('the archive must include every close of the book')
+        selected = expected['markets']
+    elif targets is None:
         return result
+    elif (not isinstance(targets, dict) or targets.keys() != {'markets', 'posts'}
+          or not isinstance(targets['markets'], list) or not targets['markets']):
+        raise ValueError('supply only markets and posts')
+    else:
+        selected = targets['markets']
     if not fixed:
         raise ValueError('replaying your book needs fixed charges')
-    if (not isinstance(targets, dict) or targets.keys() != {'markets', 'posts'}
-            or not isinstance(targets['markets'], list) or not targets['markets']):
-        raise ValueError('supply only markets and posts')
-    columns = [names.index(name) for name in targets['markets']]
+    try:
+        columns = [names.index(name) for name in selected]
+    except ValueError:
+        raise ValueError('the archive must include every market in the book') from None
     prices = at + 8 * count
 
     def row(index):
@@ -221,8 +237,17 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
                 paid = bisect_left(times, stamp)
                 if first < paid <= last:
                     bars[paid - first].setdefault('payout', [0.0] * len(columns))[k] = price
-    result['book'] = book.replay({**targets, 'extra_fee_bps': [fees[j] for j in columns], 'bars': bars},
-                                 require_valued=execution is not None)
+    charges = [fees[j] for j in columns]
+    if expected is not None:
+        if charges != expected['extra_fee_bps']:
+            raise ValueError('the market archive and book fees disagree')
+        for bar, other in zip(bars, reported, strict=True):
+            if bar != other:
+                field = next((k for k in ('close', 'funding', 'tradable', 'payout') if bar.get(k) != other.get(k)), 'row')
+                raise ValueError(f'the market archive and book report disagree on {field} at {bar["ms"]}')
+    else:
+        result['book'] = book.replay({**targets, 'extra_fee_bps': charges, 'bars': bars},
+                                     require_valued=execution is not None)
     return result
 
 

@@ -278,6 +278,25 @@ the [extra fee](standard.md#costs). The last close must value all open positions
 The files alone cannot establish who signed, when a post arrived or where the market
 data came from. These remain under `unverified`. A matching replay awards no score.
 
+### Check the market data
+
+For a completed book that names its markets, supply a separate closed trial's
+timeline and Rule 5 ZIP. Use an archive with both original record lines,
+confirmed funding coverage and fixed charges. It must cover every market
+and every close of the book at the same interval. The archive can include
+more dates and markets, in a different column order.
+
+```sh
+archon-judge receipt timeline --posts posts --report report --panel market-timeline panel.zip
+```
+
+The reader compares closing prices, trading flags, funding over each move,
+payouts and fees, even for a market the book never held. A match adds
+`market_window`, the opening line number of the archive's trial. You can
+combine this check with `--record` and `--hold`. Agreement between the files
+doesn't establish where the readings came from, so `market_data` stays
+under `unverified`.
+
 ### Compare a book with holding
 
 For a completed book that names its markets, install the replay extra from
