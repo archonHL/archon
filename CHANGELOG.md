@@ -1,5 +1,11 @@
 # What's new
 
+## 3.49.0 · Replay inverse-volatility weights
+
+In a completed Rule 5 archive, a long-only procedure can size each market by
+the inverse of its volatility. The reader uses every market in the window to
+set the weights, including markets with no position.
+
 ## 3.48.0 · Check funding payments
 
 Supply `receipt --funding` with a second set of observations. The reader checks

@@ -96,6 +96,9 @@ These strategies can use equal weights or a fixed number of slots. Each slot hol
 one position. At entry it can take up to its share of the portfolio. Openings go
 in order of strength, low volatility or the strategy's market list. When a holding
 cannot trade, it keeps its slot until trading resumes or the market pays out.
+With `inverse_vol`, each market's share is proportional to the reciprocal of its
+recent volatility. For example, a market with half the volatility gets twice
+the share. The strategy keeps an inactive market's share in cash.
 With `vol_target`, quieter markets get more weight. The strategy reduces its
 exposure when the portfolio's recent volatility exceeds its target. With
 `slot_vol_target`, the same sizing applies to the markets that won slots.

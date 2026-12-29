@@ -1036,7 +1036,8 @@ def registered(opened, closed, doc, header, data, at, rows, fields, execution):
     if proc.hash != opened['procedure_hash']:
         raise ValueError('the reconstructed strategy differs from its registration')
     if (proc.replay and closed.get('market_archive') is not True
-            and (proc.sleeves or 'book_vol_pct' in proc.construction or header[0] == record.HYPERLIQUID_ALL
+            and (proc.sleeves or 'book_vol_pct' in proc.construction or proc.construction['kind'] == 'inverse_vol'
+                 or header[0] == record.HYPERLIQUID_ALL
                  or any(g['kind'] == 'funding' for g in proc.gates))):
         raise ValueError('the closing line does not confirm funding coverage')
     cell = opened['cell']
