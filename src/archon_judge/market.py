@@ -1115,18 +1115,18 @@ def breadth(panel: Panel, bars: int, allowed: np.ndarray, lo: int = 0) -> np.nda
         return np.where(count > 0, (ready & (c > sma)).sum(axis=1) / count, np.nan)
 
 
-def _path(family: str, params: dict, closes: np.ndarray, start: int) -> list[float]:
+def _path(family: str, params: dict, closes: np.ndarray, start: int) -> list[float] | np.ndarray:
     if family == 'breakout':
-        return breakout.exposure_path(closes, n=params['n'], start=start)
+        return breakout.exposure_path(closes, n=params['n'], start=start, as_array=True)
     if family == 'breakout-trail':
         return exposure_path(closes, n=params['n'], trail_pct=params['trail_pct'], start=start)
     if family == 'hold':
         return [1.0] * (len(closes) - start)
     if family == 'listing':
-        return trend.exposure_path('momentum', {'n': params['n']}, closes, start=start)
+        family = 'momentum'
     if family == 'sma-cross':
-        return trend.exposure_path('cross', params, closes, start=start)
-    return trend.exposure_path(family, params, closes, start=start)
+        family = 'cross'
+    return trend.exposure_path(family, params, closes, start=start, as_array=True)
 
 
 def market_exposure(proc: Procedure, params: dict, panel: Panel, members: Sequence[int] | None = None,
@@ -1150,9 +1150,9 @@ def market_exposure(proc: Procedure, params: dict, panel: Panel, members: Sequen
         if seed > b:
             continue
         closes = panel.close[a:b + 1, j]
-        x = np.array(_path(proc.family, params, closes, seed - a))
+        x = np.asarray(_path(proc.family, params, closes, seed - a))
         if proc.sides == 'long_short':
-            x = x - np.array(_path(proc.family, params, -closes, seed - a))
+            x = x - np.asarray(_path(proc.family, params, -closes, seed - a))
         if proc.family == 'listing':
             x[max(a + _bars(params['days'], proc.interval) - seed, 0):] = 0.0
         X[seed:b + 1, j] = x if panel.trading is None else np.where(panel.trading[seed:b + 1, j], x, 0.)
@@ -1576,6 +1576,14 @@ def slot_weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int,
     return np.array(out) if run is None else run.end(out, held, incoming)
 
 
+def _midnight_steps(curve, grid, i0, at, mark):
+    """The return ratios at upcoming UTC midnights, from the last mark of a resumed book or its opening."""
+    first = max(at - i0, 1)
+    rows = np.flatnonzero(grid[i0 + first:i0 + len(curve)] % DAY_MS == 0) + first
+    values = np.maximum(curve[np.r_[mark, rows]], 1e-12)
+    return values[1:] / values[:-1]
+
+
 def _scaled_book(proc, panel, i0, i1, members, fee, C, H, days, private_cash, held, *,
                  incoming=None, settled=None, run=None):
     """Scale the underlying curve C and positions H using only daily changes through each decision."""
@@ -1586,12 +1594,13 @@ def _scaled_book(proc, panel, i0, i1, members, fee, C, H, days, private_cash, he
         at, out, (V, equity, mark, want, reserve, days) = run.at, run.carry(held, incoming), run.state
     # The unscaled curve is already known. Each target ends at its own midnight and uses the
     # same contiguous run of daily returns. A resumed book starts from its last kept mark.
-    first = max(at, i0 + 1)
-    marks = np.flatnonzero(g[first:i1 + 1] % DAY_MS == 0) + (first - i0)
-    changes = days + [float(np.log(max(C[r], 1e-12) / max(C[prev], 1e-12)))
-                      for prev, r in zip((mark, *marks), marks)]
+    changes = days + [float(np.log(step)) for step in _midnight_steps(C, g, i0, at, mark)]
     vols = _rolling(np.asarray(changes), SCALE_DAYS, np.std)[SCALE_DAYS - 1:]
     targets = np.clip(target / np.maximum(vols * year, 1e-9), SCALE_LEAST, SCALE_MOST)
+    # Reduce each contiguous row in its original order, bounding temporary weights on long histories.
+    block = max(1, VOL_BLOCK // max(1, len(members)))
+    gross_rows = (gross for start in range(at - i0, len(H), block)
+                  for gross in np.abs(H[start:start + block]).sum(axis=1).tolist())
     for t in range(at, i1 + 1):
         r = t - i0
         if run is not None:
@@ -1610,7 +1619,7 @@ def _scaled_book(proc, panel, i0, i1, members, fee, C, H, days, private_cash, he
                 days.append(changes[len(days)])
                 mark = r
             want = 1.0 if len(days) < SCALE_DAYS else float(targets[len(days) - SCALE_DAYS])
-        gross, held_k = float(np.abs(H[r]).sum()), V / equity
+        gross, held_k = next(gross_rows), V / equity
         k = min(want, MAX_LEVERAGE / gross) if gross > 0 else want
         reset = not r or abs(k - held_k) >= SCALE_BAND * held_k or held_k * gross > MAX_LEVERAGE
         if panel.observed is not None and r:

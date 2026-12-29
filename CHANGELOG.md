@@ -1,5 +1,12 @@
 # What's new
 
+## 3.55.2 · Replay daily returns and signals faster
+
+The reader now calculates daily returns together, starting from the last
+close it saved. For a breakout or trend strategy it passes each market's
+signals straight to the portfolio calculation. The rules for choosing
+positions and charging costs stay the same.
+
 ## 3.55.1 · Replay short positions faster
 
 When a strategy limits how many positions it can hold, the short squeeze

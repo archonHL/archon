@@ -61,14 +61,14 @@ def decide(family: str, params: dict, closes: Sequence[float], i: int) -> Decisi
 
 
 def exposure_path(family: str, params: dict, closes: Sequence[float], *,
-                  start: int) -> list[float]:
+                  start: int, as_array: bool = False) -> list[float] | np.ndarray:
     """Exposure for every bar from ``start`` to the last close: ``decide`` on each. Deterministic.
 
     The averages come as arrays (``breakout.sma_bounds``). Where the two sides of a comparison are within their
     bounds of each other, or a window holds no number, the bar is ``decide`` itself on its closes as floats, as a
     list of closes gives them, so every decision is the scalar rule's."""
     if start >= len(closes):
-        return []
+        return np.empty(0) if as_array else []
     if family == 'cross' and int(params['fast']) >= int(params['slow']):
         raise RuleError('the fast average must be shorter than the slow one')
     if family not in FAMILIES:
@@ -77,7 +77,8 @@ def exposure_path(family: str, params: dict, closes: Sequence[float], *,
     _check(closes, start, n)
     c = np.asarray(closes, dtype=float)
     if family == 'momentum':
-        return (c[start:] > c[start - n:len(c) - n]).astype(float).tolist()
+        path = (c[start:] > c[start - n:len(c) - n]).astype(float)
+        return path if as_array else path.tolist()
     level, bound = sma_bounds(c, start, n)
     if family == 'sma':
         value, slack = c[start:], bound
@@ -89,4 +90,4 @@ def exposure_path(family: str, params: dict, closes: Sequence[float], *,
     path = (value > level).astype(float)
     for k in np.flatnonzero(~sure):
         path[k] = decide(family, params, c[start + k - n:start + k + 1].tolist(), n).exposure
-    return path.tolist()
+    return path if as_array else path.tolist()

@@ -33,7 +33,7 @@ def stop_level(closes: Sequence[float], i: int, n: int) -> float:
 
 
 def exposure_path(closes: Sequence[float], *, n: int,
-                  start: int) -> list[float]:
+                  start: int, as_array: bool = False) -> list[float] | np.ndarray:
     """Exposure for every bar from ``start`` to the last close: ``signal_at`` on each, with the holding flag the bar
     before left. Deterministic.
 
@@ -45,7 +45,7 @@ def exposure_path(closes: Sequence[float], *, n: int,
     if start < n - 1:
         raise RuleError(f'start {start} is inside the {n}-bar warmup')
     if start >= len(closes):
-        return []
+        return np.empty(0) if as_array else []
     if n < 2:
         raise RuleError('breakout length must be at least 2')
     enter, leave = triggers(np.asarray(closes, dtype=float), start, n)
@@ -54,7 +54,8 @@ def exposure_path(closes: Sequence[float], *, n: int,
     at = np.maximum.accumulate(np.where(decided, np.arange(len(enter)), -1))
     flips = np.cumsum(flip)
     holding = np.where(at >= 0, enter[at] ^ ((flips - flips[at]) % 2 == 1), flips % 2 == 1)
-    return holding.astype(float).tolist()
+    path = holding.astype(float)
+    return path if as_array else path.tolist()
 
 
 def triggers(c: np.ndarray, start: int, n: int) -> tuple[np.ndarray, np.ndarray]:
