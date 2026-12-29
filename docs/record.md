@@ -240,9 +240,17 @@ Use an independently kept copy. Two files rewritten together could still agree. 
 
 #### Replay a completed book
 
-For a `public-book` trial, keep the two original files as supplied. Even changing a
-space changes the fingerprint. You can omit `--record` to check just the three lines
-and the replay.
+For a completed `public-book` trial with named markets, download the post log and
+the report using the same opening line number as the timeline. Replace `42` in both
+URLs. The files appear together after the close is published. Keep the bytes as
+supplied. Even changing a space changes the fingerprint.
+
+```sh
+curl -fsS https://app.archon.quest/api/desk/books/42/posts -o posts
+curl -fsS https://app.archon.quest/api/desk/books/42/report -o report
+```
+
+You can omit `--record` to check just the three lines and the replay.
 
 ```sh
 archon-judge receipt timeline --record record.jsonl --posts posts --report report

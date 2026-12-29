@@ -1,5 +1,10 @@
 # What's new
 
+## 3.41.1 · Download both files for a completed book
+
+The [replay guide](docs/record.md#replay-a-completed-book) shows how to fetch
+the original posts and report by opening line number and check both cost curves.
+
 ## 3.41.0 · Replay a strategy by asset class
 
 Rule 5 can now limit a strategy or a part of a portfolio to its registered asset
