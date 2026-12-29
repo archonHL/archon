@@ -753,6 +753,7 @@ def check_submission(row: dict, seen: set, earlier=()) -> None:
 def submission_windows(rows, days: int, grace: int, width_ms) -> dict:
     """Check outside clocks, reveals and wallet capacity independently of any desk window."""
     receipts, active, through, seats, latest = {}, {}, {}, {}, {}
+    revealed = {}
     common = {'kind', 'seq', 'prev_sha256', 'written_utc', 'store', 'commitment'}
     for row in rows:
         kind = row['kind']
@@ -808,6 +809,9 @@ def submission_windows(rows, days: int, grace: int, width_ms) -> dict:
                 raise ValueError
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
             raise RecordError(f"invalid submission window on line {row['seq']}") from None
+        # One receipt can open another trial. A different receipt cannot claim the same revealed body.
+        if revealed.setdefault(hashlib.sha256(body).digest(), key) != key:
+            raise RecordError(f"line {row['seq']}: submission body already registered")
     return active
 
 

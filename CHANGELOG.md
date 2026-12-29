@@ -1,5 +1,11 @@
 # What's new
 
+## 3.44.1 · Count a revealed entry once
+
+The reader now refuses a record that reveals the same entry under two
+different commitments. An entry can still start a later trial on its
+original receipt.
+
 ## 3.44.0 · Compare a completed book with holding
 
 Use [`receipt --hold`](docs/record.md#compare-a-book-with-holding) to see how

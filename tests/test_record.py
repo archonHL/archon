@@ -196,6 +196,13 @@ def test_receipt_checks_the_lines_it_can_see_and_the_reveal(tmp_path, capsys):
     data = path.read_bytes()
     newer = dict(page, chain_head_sha256=record.sha256(lines_of(path)[-1]))
     assert record.verify_receipt(newer, history=data)['alias_attempts'] == 2
+    trial = [json.loads(item['line']) for item in (receipt, opened, closed)]
+    key = record.sha256(b'x{"interval":"4h"}')
+    copy = [dict(row, seq=row['seq'] + 4, commitment=key) for row in trial]
+    copy[0]['submitter'] = 'b' * 32
+    copy[-1].update(opening=copy[1]['seq'], salt=b'x'.hex())
+    with pytest.raises(record.RecordError, match='already registered'):
+        record.submission_counts(trial + copy)
     with pytest.raises(record.RecordError, match='published head'):
         record.verify_receipt(newer, history=data[:data.rfind(b'\n', 0, -1) + 1])
     other = item(receipt['line'].replace('a' * 32, 'f' * 32))

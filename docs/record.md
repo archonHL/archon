@@ -187,8 +187,10 @@ wallet keeps its alias on both tracks. The line reports that check without discl
 wallet or the signature.
 
 `record.check` returns totals in `neff`. When a record contains sealed attempts, it also returns
-`submissions` with counts by track and alias. Those counts describe the supplied lines. They cannot
-prove who owns an alias, when an entry arrived, or whether two salts hide the same body.
+`submissions` with counts by track and alias. The lines cannot prove who owns an alias or when
+an entry arrived. A sealed entry can hide a duplicate. Once both entries appear in the supplied
+record, the reader refuses two commitments that reveal the same JSON body, even across aliases
+and tracks. A later trial can use the same receipt again.
 
 An outside trial needs a receipt with `bound` set to `true`. Every line repeats the
 receipt's `store` and `commitment`. Each alias can have five open trials across both
