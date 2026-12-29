@@ -168,6 +168,71 @@ def revert_exposure(proc: Procedure, params: dict, panel: Panel, run=None) -> np
     return X
 
 
+FLUSH_RISE_DAYS = 30  # flush buys only a market that rose over the 30 days before the last one
+
+
+def flush_exposure(proc: Procedure, params: dict, panel: Panel) -> np.ndarray:
+    """flush: long for ``hold`` bars from each close where the average market of the universe fell more than
+    ``fall_pct`` over the last ``bars`` bars and the market itself more than ``drop_pct``, if it had risen over the
+    ``FLUSH_RISE_DAYS`` days before the last one.
+
+    When everything falls at once, borrowed longs are sold at any price while market makers step back. A market that
+    had been rising is sold because its holders must, not because they know something, so it tends to come back. The
+    latest trigger wins. A market decides from its warm-up on, as ``market_exposure``'s rules do.
+    """
+    T, M = panel.close.shape
+    t = np.arange(T)[:, None]
+    live = (t >= panel.first[None, :]) & (t <= panel.last[None, :])
+    if panel.observed is not None:
+        live = live & panel.observed
+    if panel.trading is not None:
+        live &= panel.trading
+
+    def moved(bars: int) -> np.ndarray:
+        """Each market's percent move over the ``bars`` bars to each close, NaN without both closes."""
+        out = np.full((T, M), np.nan)
+        both = live[bars:] & live[:T - bars]
+        out[bars:][both] = (panel.close[bars:][both] / panel.close[:T - bars][both] - 1) * 100
+        return out
+    fell, day = moved(params['bars']), _bars(1, proc.interval)
+    rose = np.full((T, M), np.nan)
+    rose[day:] = moved(_bars(FLUSH_RISE_DAYS, proc.interval))[:T - day]
+    mine = fell[:, universe(proc, panel)]
+    counted = np.isfinite(mine).sum(axis=1)
+    average = np.divide(np.nansum(mine, axis=1), counted, out=np.zeros(T), where=counted > 0)
+    with np.errstate(invalid='ignore'):
+        trigger = (average < -params['fall_pct'])[:, None] & (fell < -params['drop_pct']) & (rose > 0)
+    latest = np.maximum.accumulate(np.where(trigger, t, -1), axis=0)
+    seed = np.maximum(panel.first + proc.warm_bars, panel.funded)
+    return np.where((latest >= 0) & (t - latest < params['hold']) & (t >= seed[None, :]) & (t <= panel.last[None, :]),
+                    1.0, 0.0)
+
+
+DIP_LOWS, DIP_RUNS = (1, 2, 4), (3, 4)  # dips counts lows of n, 2n and 4n closes, and three and four falls in a row
+
+
+def dips_exposure(proc: Procedure, params: dict, panel: Panel) -> np.ndarray:
+    """dips: long the share of five signs of a market fallen too far that are on (``DIP_LOWS``, ``DIP_RUNS``).
+
+    Each low and each run of falls turns its sign on, and a close above the average of the last ``n`` turns every one
+    off, so the position grows as a fall goes on and is sold into the bounce. A bar nobody saw changes nothing.
+    """
+    c, n, (T, M) = panel.close, params['n'], panel.close.shape
+    t = np.arange(T)[:, None]
+    live = (t >= panel.first[None, :]) & (t <= panel.last[None, :])
+    seen = live if panel.observed is None else live & panel.observed
+    fell = np.vstack([np.zeros((1, M)), np.diff(c, axis=0) < 0])
+    with np.errstate(invalid='ignore'):
+        signs = [c <= _rolling(c, k * n, np.min) for k in DIP_LOWS] + [_rolling(fell, k, np.min) == 1 for k in DIP_RUNS]
+        bounced = seen & (c > _rolling(c, n, np.mean))
+    latest = lambda at: np.maximum.accumulate(np.where(at, t, -1), axis=0)  # noqa: E731
+    over, held = latest(bounced), live & (t >= np.maximum(panel.first + proc.warm_bars, panel.funded)[None, :])
+    return np.where(held, sum((latest(seen & on) > over).astype(float) for on in signs) / len(signs), 0.0)
+
+
+RESIDUAL_MIN_DAYS = 5  # fewer closes leave a regression no residual to rank
+
+
 def _period(stamp_ms, cadence: str):
     """The UTC day, the week starting Monday (the epoch was a Thursday) or the UTC month a boundary falls in,
     of one stamp or an array of them."""
@@ -194,6 +259,10 @@ def _headed(panel: Panel, i0: int, i1: int, head: np.ndarray | None) -> tuple[np
         return X, np.zeros(len(panel.names)), i0
     X[:len(head)] = head
     return X, head[-1], i0 + len(head)
+
+
+def _rank_ties(proc: Procedure, panel: Panel) -> str | None:
+    return LONG_FIRST_DISJOINT if panel.trading is not None else proc.construction.get('rank_ties')
 
 
 def _ends(names: np.ndarray, score: np.ndarray, q: float, M: int, short: bool = True,

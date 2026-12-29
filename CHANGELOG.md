@@ -1,5 +1,13 @@
 # What's new
 
+## 3.50.0 · Replay three more long-only strategies
+
+A confirmed Rule 5 archive now supports three more strategies. For `flush`,
+the reader checks the earlier rise and both declines before a purchase. For
+`dips`, it checks each increase in the target and when a rebound clears it.
+For `residual`, it checks how the strategy accounts for wider market moves
+before ranking returns each Monday.
+
 ## 3.49.0 · Replay inverse-volatility weights
 
 In a completed Rule 5 archive, a long-only procedure can size each market by

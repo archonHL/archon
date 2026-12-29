@@ -6,4 +6,4 @@
 ``record`` checks a copy of the record. With NumPy, ``study.run`` repeats the screen on simulated markets.
 """
 
-__version__ = '3.49.0'
+__version__ = '3.50.0'

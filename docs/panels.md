@@ -106,6 +106,15 @@ Empty slots leave cash. If one market cannot trade, its position stays fixed
 and the remaining trades must fit the available capital. A cross-sectional
 momentum strategy (`xsmom`) can use slots or either volatility target.
 
+A long `residual` strategy ranks the part of each market's return left after
+accounting for Bitcoin, the average of Bitcoin and Ether, or the average
+across eligible markets. Bitcoin and Ether stay out of the ranking when used
+as reference markets. The strategy ranks at the first close of each half-year
+window and at the start of each UTC week. It uses at least five days of bar
+returns. It can rank their residual sum or adjust it for volatility, buying
+the highest scores for trend or the lowest for reversal. It needs a confirmed
+Rule 5 archive and uses slots or either volatility target.
+
 A strategy can also select asset classes. For example, a strategy limited to stocks
 can use a market labelled Stocks in the archive. It excludes unlabelled markets.
 Each part of a portfolio can use a different set of classes.
@@ -137,6 +146,20 @@ incur a fee on the switch.
 A `burst` buys after a rise in the market, in Bitcoin or in either one. A rise qualifies when
 the log return is at least `k` times its standard deviation over the last `z_days`, including
 that close. The strategy holds for `hold` bars from the latest qualifying rise.
+
+A `flush` buys after a broad selloff. Over the last `bars` bars, the average
+decline in the selected markets must exceed `fall_pct` and the individual
+market's decline must exceed `drop_pct`. The market must also have risen over
+the 30 days ending one day before this close. Both declines use percentages.
+The latest signal starts a new `hold` period in bars. This strategy needs a
+confirmed Rule 5 archive and uses `slots`, `vol_target` or `slot_vol_target`.
+
+A `dips` strategy buys in steps. Each of five signals adds a fifth of the
+market's `inverse_vol` share to the target. Three signals track lows over
+the last `n`, `2n` and `4n` closes. Two more track runs of three and four
+falling closes. Each signal counts once and stays on until the market closes
+above its average for the last `n` bars. A missing trade leaves the signals
+unchanged. The closing line must confirm the Rule 5 archive.
 
 With `liquid`, the strategy selects the eligible markets with the highest average traded value
 over the specified number of days through the window's first close. The reader needs those

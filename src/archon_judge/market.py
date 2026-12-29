@@ -37,12 +37,15 @@ from ._prices import (
     _partial_trade,
     _period,
     _queue,
+    _rank_ties,
     _rolling,
     _sleeve_allocation,
     _window_volatility,
     btc_fall_pct,
     btc_trend,
     burst_exposure,
+    dips_exposure,
+    flush_exposure,
     from_row,
     revert_exposure,
     universe,
@@ -533,10 +536,6 @@ def rule_path(
     return path
 
 
-def _rank_ties(proc: Procedure) -> str | None:
-    return proc.construction.get('rank_ties')
-
-
 def flow_exposure(
     proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, members: np.ndarray, head: np.ndarray | None = None
 ) -> np.ndarray:
@@ -569,7 +568,7 @@ def flow_exposure(
                 score = -share if signal == 'ti+' else share
             else:
                 score = -av if signal == 'av+' else av
-            x = _ends(j, score, q, M, rank_ties=_rank_ties(proc))
+            x = _ends(j, score, q, M, rank_ties=_rank_ties(proc, panel))
         X[t - i0] = x
     return X
 
@@ -583,7 +582,7 @@ def carry_exposure(
     for t in range(at, i1 + 1):
         if _due(panel, t, i0, 'week'):
             j = members[_at_close(panel, members, t) & (t - n >= panel.funded[members])]
-            x = _ends(j, paid[t, j] - paid[t - n, j], params['q'], M, rank_ties=_rank_ties(proc))
+            x = _ends(j, paid[t, j] - paid[t - n, j], params['q'], M, rank_ties=_rank_ties(proc, panel))
         X[t - i0] = x
     return X
 
@@ -667,10 +666,11 @@ def exposure(
     if 'vol_days' in proc.construction and i0 < memo.get('vol_start', len(panel.grid)):
         memo['vol_start'], memo['vol'] = _window_volatility(proc, panel, i0, memo.setdefault('paths', {}))
     cell, G = json.dumps(params, sort_keys=True), memo['gates']
-    if proc.family in RANKED:
+    ranked = {'xsmom': xs_exposure, 'flow': flow_exposure, 'carry': carry_exposure, 'residual': residual_exposure}
+    if proc.family in ranked:
         if (cell, i0, i1) not in memo:  # a book that ends on a boundary also enters the window starting there
             memo[cell, i0, i1] = _gated(
-                RANKED[proc.family](proc, params, panel, i0, i1, members), None if G is None else G[i0 : i1 + 1]
+                ranked[proc.family](proc, params, panel, i0, i1, members), None if G is None else G[i0 : i1 + 1]
             )
         X = memo[cell, i0, i1]
     else:
@@ -710,10 +710,7 @@ def bought(proc: Procedure, panel: Panel, i0: int, members: np.ndarray) -> np.nd
     return owned
 
 
-RULES = {'burst': burst_exposure, 'revert': revert_exposure}
-
-
-RANKED = {'xsmom': xs_exposure, 'flow': flow_exposure, 'carry': carry_exposure}
+RULES = {'burst': burst_exposure, 'revert': revert_exposure, 'flush': flush_exposure, 'dips': dips_exposure}
 
 
 @dataclass(frozen=True)
@@ -1036,7 +1033,8 @@ def registered(opened, closed, doc, header, data, at, rows, fields, execution):
     if proc.hash != opened['procedure_hash']:
         raise ValueError('the reconstructed strategy differs from its registration')
     if (proc.replay and closed.get('market_archive') is not True
-            and (proc.sleeves or 'book_vol_pct' in proc.construction or proc.construction['kind'] == 'inverse_vol'
+            and (proc.sleeves or proc.family in ('flush', 'residual') or 'book_vol_pct' in proc.construction
+                 or proc.construction['kind'] == 'inverse_vol'
                  or header[0] == record.HYPERLIQUID_ALL
                  or any(g['kind'] == 'funding' for g in proc.gates))):
         raise ValueError('the closing line does not confirm funding coverage')
@@ -1301,6 +1299,47 @@ def _trading(panel: Panel, members: np.ndarray, t, *, at_close: bool = False) ->
     if at_close or panel.observed is not None or panel.trading is not None:
         return _at_close(panel, members, t)
     return panel.last[members] >= np.minimum(t + 1, len(panel.grid) - 1)
+
+
+def residual_exposure(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, members: np.ndarray,
+                      head: np.ndarray | None = None) -> np.ndarray:
+    """residual over one window: re-ranked at its first bar and each new UTC week, by what a factor leaves of a return.
+
+    Each member that can be held from the decision and has ``days`` of closes regresses its bar log
+    returns over them on the factor's, through the origin (one beta, no intercept, so the residual
+    keeps the return the factor does not explain). The factor is BTC's returns, the mean of BTC's
+    and ETH's (btc_eth) or the mean of the ranked members' own (universe); BTC and ETH are not ranked
+    against a factor they make up, and nothing is held while the factor lacks the history. The score
+    is the residual's sum (cum, a log return) or that over its standard deviation times the square
+    root of the bars (z). revert goes long the q share with the lowest score and short the q share
+    with the highest (``_ends``), trend the reverse. Only closes up to the decision are read.
+    """
+    factor, n, score, trade, q = (params[p] for p in ('factor', 'days', 'score', 'trade', 'q'))
+    n, M = _bars(n, proc.interval), len(panel.names)
+    ref = {'btc': (BTC,), 'btc_eth': (BTC, 'ETH')}.get(factor, ())
+    if not set(ref) <= set(panel.names):
+        raise StandardError(f'the {factor} factor needs {" and ".join(ref)} in the store')
+    ref = [panel.names.index(m) for m in ref]
+    at_close = 'rank_ties' in proc.construction
+    X, x, at = _headed(panel, i0, i1, head)
+    for t in range(at, i1 + 1):
+        if _due(panel, t, i0, 'week'):
+            j = members[_trading(panel, members, t, at_close=at_close) & (t - n >= panel.first[members])]
+            j = j[~np.isin(j, ref)]
+            x = np.zeros(M)
+            if len(j) and not (ref and (t - n < panel.first[ref]).any()):
+                r = np.diff(np.log(panel.close[t - n:t + 1, j]), axis=0)
+                f = np.diff(np.log(panel.close[t - n:t + 1, ref]), axis=0).mean(axis=1) if ref else r.mean(axis=1)
+                if f @ f > 0:
+                    resid = r - np.outer(f, (f @ r) / (f @ f))
+                    s = resid.sum(axis=0)
+                    if score == 'z':
+                        sd = resid.std(axis=0)
+                        s = np.divide(s, sd * math.sqrt(n), out=np.zeros_like(s), where=sd > 0)
+                    x = _ends(j, s if trade == 'revert' else -s, q, M, proc.sides == 'long_short',
+                              rank_ties=_rank_ties(proc, panel))
+        X[t - i0] = x
+    return X
 
 
 def _weight_trade(panel: Panel, target: np.ndarray, held: np.ndarray, fees, *, live: np.ndarray | None = None,

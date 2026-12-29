@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 
 from . import record
 from . import windows as stores
-from ._prices import LONG_FIRST_DISJOINT, _bars, _number
+from ._prices import DIP_LOWS, FLUSH_RISE_DAYS, LONG_FIRST_DISJOINT, RESIDUAL_MIN_DAYS, _bars, _number
 from .score import _count
 from .standard import MAX_CELLS, SHORTS
 from .windows import EXTRAS
@@ -71,8 +71,11 @@ FAMILIES = {
     'xsmom': ('days', 'top', 'gate_days'),
     'hold': ('n',),
     'burst': ('k', 'hold', 'z_days', 'trigger'),
+    'flush': ('bars', 'fall_pct', 'drop_pct', 'hold'),
+    'dips': ('n',),
     'flow': ('signal', 'bars', 'every', 'q'),
     'carry': ('days', 'q'),
+    'residual': ('factor', 'days', 'score', 'trade', 'q'),
     'revert': ('stretch', 'n', 'scope', 'entry', 'exit', 'hold'),
     'sleeves': ('target_vol_pct',),
 }
@@ -105,6 +108,9 @@ CHOICES = {
     'signal': ('av+', 'av-', 'condrev', 'ti+', 'ti-'),
     'stretch': ('z', 'rsi'),
     'scope': ('own', 'relative'),
+    'factor': ('btc', 'btc_eth', 'universe'),
+    'score': ('cum', 'z'),
+    'trade': ('revert', 'trend'),
 }
 
 
@@ -148,7 +154,8 @@ class Procedure:
                 raise ProcedureError('replay 5 needs a single layer of long rules')
         elif self.replay and (
             self.family not in (
-                'hold', 'breakout', 'breakout-trail', 'sma', 'sma-cross', 'momentum', 'revert', 'burst', 'xsmom'
+                'hold', 'breakout', 'breakout-trail', 'sma', 'sma-cross', 'momentum', 'revert', 'burst',
+                'xsmom', 'flush', 'dips', 'residual',
             )
             or self.construction.get('kind') not in ('equal', 'slots', 'inverse_vol', 'vol_target', 'slot_vol_target')
             or self.sides != 'long' or self.shorts
@@ -156,7 +163,7 @@ class Procedure:
                    or self.store and ':' in m for m in self.markets)
         ):
             raise ProcedureError('replay 5 needs a supported long rule and allocation')
-        if self.family in ('sma-cross', 'breakout-trail') and not self.replay:
+        if self.family in ('sma-cross', 'breakout-trail', 'flush', 'dips', 'residual') and not self.replay:
             raise ProcedureError(f'{self.family} needs replay 5')
         if self.family not in FAMILIES:
             raise ProcedureError(f'unknown family {self.family!r}')
@@ -187,6 +194,8 @@ class Procedure:
                             else f'a whole number from {LEAST[p]}'
                         )
                     )
+            if self.family == 'residual' and cell['days'] < RESIDUAL_MIN_DAYS:
+                raise ProcedureError(f'{cell}: a residual regresses on at least {RESIDUAL_MIN_DAYS} days')
             if self.family == 'sma-cross' and cell['fast'] >= cell['slow']:
                 raise ProcedureError(f'{cell}: the fast average must be shorter than the slow one')
             if self.family == 'breakout-trail' and cell['trail_pct'] >= 100:
@@ -234,6 +243,10 @@ class Procedure:
             raise ProcedureError('hold is long: its short leg would cancel it')
         if kind == 'inverse_vol' and not self.replay:
             raise ProcedureError('inverse_vol needs replay 5')
+        if self.family == 'dips' and kind != 'inverse_vol':
+            raise ProcedureError('dips needs inverse_vol')
+        if self.family in ('flush', 'residual') and kind not in ('slots', 'vol_target', 'slot_vol_target'):
+            raise ProcedureError(f'{self.family} needs slots, vol_target or slot_vol_target')
         if self.family == 'xsmom' and kind in ('equal', 'inverse_vol'):
             # Both size over every market of the window, so holding the top k would invest about k/N.
             raise ProcedureError('xsmom is built with slots, vol_target, slot_vol_target or legs')
@@ -404,9 +417,13 @@ class Procedure:
             need = max(bars(max(c['days'], c['gate_days'])) for c in self.grid)
         elif self.family == 'burst':
             need = max(bars(c['z_days']) + 1 for c in self.grid)
+        elif self.family == 'flush':
+            need = max(*(c['bars'] for c in self.grid), bars(FLUSH_RISE_DAYS + 1)) + 1
+        elif self.family == 'dips':
+            need = max(DIP_LOWS) * max(c['n'] for c in self.grid)
         elif self.family == 'flow':
             need = max(c['bars'] for c in self.grid) + bars(FLOW_BASE_DAYS)
-        elif self.family == 'carry':
+        elif self.family in ('carry', 'residual'):
             need = max(bars(c['days']) + 1 for c in self.grid)
         else:
             need = max(c['slow'] if self.family == 'sma-cross' else c['n'] for c in self.grid)
