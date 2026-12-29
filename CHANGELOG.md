@@ -1,5 +1,11 @@
 # What's new
 
+## 3.55.1 · Replay short positions faster
+
+When a strategy limits how many positions it can hold, the short squeeze
+check now looks up entry prices only for open shorts. A stopped market
+still has to clear its signal before it can open another short.
+
 ## 3.55.0 · Replay a portfolio inside another portfolio
 
 For a closed rule 5 trial, the reader now follows a portfolio that holds

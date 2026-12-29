@@ -388,7 +388,10 @@ def _queue(proc: Procedure, panel: Panel, t: int, js: np.ndarray, sides: np.ndar
             keys = [math.inf] * len(names)
         elif c['rank'] == 'strength':
             gain = panel.close[t][js] / panel.close[t - bars][js] - 1
-            keys = np.where(t - bars < panel.first[js], math.inf, -gain * np.sign(sides)).tolist()
+            strength = np.where(t - bars < panel.first[js], math.inf, -gain * np.sign(sides))
+            if not np.isnan(strength).any():
+                return np.lexsort((js, strength)).tolist()
+            keys = strength.tolist()  # a missing return keeps the original pairwise comparison
         else:
             # A contiguous row per eligible market preserves priority's reduction order.
             ready = np.flatnonzero(t - bars >= panel.first[js])

@@ -1226,8 +1226,11 @@ def slots(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, member
             run.keep(t, q, entry, cash)
         if guard is not None:
             x = X[r].copy()
-            signed = np.fromiter((q.get(j, 0.0) for j in column), dtype=float, count=len(members))
-            basis = np.fromiter((entry.get(j, 0.0) for j in column), dtype=float, count=len(members))
+            # Only an open short can trigger a squeeze. Keep the full guard for stops that persist after exit.
+            signed, basis = np.zeros((2, len(members)))
+            for j, v in q.items():
+                if v < 0:
+                    signed[column[j]], basis[column[j]] = v, entry[j]
             x[members] = guard.wants(x[members], signed, basis, panel.close[t, members], live[r], row=t)
         if incoming is not None:
             before = np.zeros(len(members))

@@ -166,7 +166,9 @@ def equal_inputs(panel: Panel, X: np.ndarray | None, i0: int, i1: int, members: 
     A passive holding (X=None) never spends a payout. End marks can differ from new entry prices.
     """
     P, F = panel.close[i0:i1 + 1, members], panel.funding[i0:i1, members]
-    P = P[np.maximum.accumulate(np.where(np.isnan(P), 0, np.arange(len(P))[:, None]), axis=0), np.arange(P.shape[1])]
+    missing = np.isnan(P)
+    if missing.any():
+        P = P[np.maximum.accumulate(np.where(missing, 0, np.arange(len(P))[:, None]), axis=0), np.arange(P.shape[1])]
     end_marks = P[1:]
     # Match the column order of X[:, members]. A different summation order changes issued curve hashes.
     xs = np.ones((i1 - i0 + 1, len(members)), order='F') if X is None else X[:, members]
@@ -189,8 +191,9 @@ def equal_inputs(panel: Panel, X: np.ndarray | None, i0: int, i1: int, members: 
                     end_marks[paid[k] - 1, k] = panel.payouts[i0 + paid[k]][members[k]]
             live[paid[closed], closed] = True
             xs[paid[closed], closed] = 0.
-        rows = np.maximum.accumulate(np.where(live, np.arange(len(xs))[:, None] + 1, 0), axis=0)
-        xs = np.take_along_axis(np.vstack([np.zeros((1, len(members))), xs]), rows, axis=0)
+        if xs.dtype != float or not live.all():
+            rows = np.maximum.accumulate(np.where(live, np.arange(len(xs))[:, None] + 1, 0), axis=0)
+            xs = np.take_along_axis(np.vstack([np.zeros((1, len(members))), xs]), rows, axis=0)
         if panel.strict:
             for r, x in enumerate(xs[:-1]):
                 panel.require_valued(i0 + r, members[x != 0])
