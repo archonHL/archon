@@ -180,18 +180,6 @@ class Panel:
             yield raw
 
 
-def _path(family: str, params: dict, closes: np.ndarray, start: int) -> list[float]:
-    if family == 'breakout':
-        return breakout.exposure_path(closes, n=params['n'], start=start)
-    if family == 'breakout-trail':
-        return exposure_path(closes, n=params['n'], trail_pct=params['trail_pct'], start=start)
-    if family == 'hold':
-        return [1.0] * (len(closes) - start)
-    if family == 'sma-cross':
-        return trend.exposure_path('cross', params, closes, start=start)
-    return trend.exposure_path(family, params, closes, start=start)
-
-
 def gate_open(proc: Procedure, panel: Panel, allowed: np.ndarray, lo: int = 0) -> np.ndarray | None:
     if not proc.gates:
         return None
@@ -217,16 +205,22 @@ def gate_open(proc: Procedure, panel: Panel, allowed: np.ndarray, lo: int = 0) -
     return G
 
 
-def members_at(proc: Procedure, panel: Panel, i0: int) -> np.ndarray:
+def members_at(proc: Procedure, panel: Panel, i0: int, later: bool = True) -> np.ndarray:
     if proc.sleeves:
         held = np.zeros(len(panel.names), bool)
         for _, sleeve in proc.sleeves:
-            held[members_at(sleeve, panel, i0)] = True
+            held[members_at(sleeve, panel, i0, later)] = True
         return np.flatnonzero(held)
     at_close = _at_close(panel, np.arange(len(panel.names)), i0)
     seed = np.maximum(panel.first + proc.warm_bars, panel.funded)
     eligible = (seed <= i0) & at_close
     allowed = universe(proc, panel)
+    if proc.family == 'listing':
+        if panel.venue not in (record.HYPERLIQUID, record.HYPERLIQUID_ALL):
+            raise StandardError('listing requires a Hyperliquid daily archive')
+        if later:
+            young = seed < panel.first + max(_bars(c['days'], proc.interval) for c in proc.grid)
+            eligible |= (seed > i0) & (seed <= panel.last) & young
     out = np.flatnonzero(allowed & eligible)
     if proc.liquid and len(out) > proc.liquid['markets']:
         if panel.volume is None:
@@ -700,16 +694,6 @@ def short_rules(proc: Procedure, panel: Panel, X: np.ndarray, i0: int) -> np.nda
     return np.where(neg & stopped, 0.0, X)
 
 
-def bought(proc: Procedure, panel: Panel, i0: int, members: np.ndarray) -> np.ndarray:
-    """Buy only at the opening close, even for a book that can take new listings later."""
-    owned = members
-    if proc.sleeves:
-        # Skip missing prices at the portfolio's initial close.
-        price = panel.close[i0, owned]
-        owned = owned[_at_close(panel, owned, i0) & np.isfinite(price) & (price > 0)]
-    return owned
-
-
 RULES = {'burst': burst_exposure, 'revert': revert_exposure, 'flush': flush_exposure, 'dips': dips_exposure}
 
 
@@ -826,6 +810,9 @@ def _halves(proc: Procedure, panel: Panel, *, include_entry: bool = False) -> li
     for i0, i1 in zip(starts, [*starts[1:], len(g) - 1]):
         if i0 == i1 and not include_entry:
             break
+        # Later listings reserve columns in a running book. They cannot start its fitting year.
+        if not out and proc.lists and not len(members_at(proc, panel, i0, later=False)):
+            continue
         held = members_at(proc, panel, i0)
         if out or len(held):
             out.append((i0, i1, held))
@@ -1033,7 +1020,7 @@ def registered(opened, closed, doc, header, data, at, rows, fields, execution):
     if proc.hash != opened['procedure_hash']:
         raise ValueError('the reconstructed strategy differs from its registration')
     if (proc.replay and closed.get('market_archive') is not True
-            and (proc.sleeves or proc.family in ('flush', 'residual') or 'book_vol_pct' in proc.construction
+            and (proc.sleeves or proc.family in ('flush', 'residual', 'listing') or 'book_vol_pct' in proc.construction
                  or proc.construction['kind'] == 'inverse_vol'
                  or header[0] == record.HYPERLIQUID_ALL
                  or any(g['kind'] == 'funding' for g in proc.gates))):
@@ -1117,6 +1104,20 @@ def breadth(panel: Panel, bars: int, allowed: np.ndarray, lo: int = 0) -> np.nda
         return np.where(count > 0, (ready & (c > sma)).sum(axis=1) / count, np.nan)
 
 
+def _path(family: str, params: dict, closes: np.ndarray, start: int) -> list[float]:
+    if family == 'breakout':
+        return breakout.exposure_path(closes, n=params['n'], start=start)
+    if family == 'breakout-trail':
+        return exposure_path(closes, n=params['n'], trail_pct=params['trail_pct'], start=start)
+    if family == 'hold':
+        return [1.0] * (len(closes) - start)
+    if family == 'listing':
+        return trend.exposure_path('momentum', {'n': params['n']}, closes, start=start)
+    if family == 'sma-cross':
+        return trend.exposure_path('cross', params, closes, start=start)
+    return trend.exposure_path(family, params, closes, start=start)
+
+
 def market_exposure(proc: Procedure, params: dict, panel: Panel, members: Sequence[int] | None = None,
                     out: np.ndarray | None = None) -> np.ndarray:
     """Exposure held from each boundary, per market, from its warm-up on, with the state carried throughout.
@@ -1145,6 +1146,16 @@ def market_exposure(proc: Procedure, params: dict, panel: Panel, members: Sequen
             x[max(a + _bars(params['days'], proc.interval) - seed, 0):] = 0.0
         X[seed:b + 1, j] = x if panel.trading is None else np.where(panel.trading[seed:b + 1, j], x, 0.)
     return X
+
+
+def bought(proc: Procedure, panel: Panel, i0: int, members: np.ndarray) -> np.ndarray:
+    """Buy only at the opening close, even for a book that can take new listings later."""
+    owned = members_at(proc, panel, i0, later=False) if proc.lists else members
+    if proc.sleeves:
+        # A slower bar can still contain a market's final print after it stopped on the portfolio clock.
+        price = panel.close[i0, owned]
+        owned = owned[_at_close(panel, owned, i0) & np.isfinite(price) & (price > 0)]
+    return owned
 
 
 def _as_traded(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, members: np.ndarray) -> np.ndarray:

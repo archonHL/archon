@@ -1,5 +1,12 @@
 # What's new
 
+## 3.52.0 · Replay daily listings and withdrawn strategies
+
+Use a confirmed daily market archive to check a long strategy that buys
+new listings. The speed check covers this calculation on daily prices.
+For a scored trial that withdrew a strategy, the reader checks the
+withdrawal summary against the opening and closing lines.
+
 ## 3.51.1 · Check trial dates against the market archive
 
 With the original opening and closing lines, both `panel` and `receipt`

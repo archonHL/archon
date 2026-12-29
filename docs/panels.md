@@ -50,6 +50,10 @@ and that any boundaries recorded in milliseconds agree with the dates.
 `record_lines` is 2 when both checks pass. It is 0 for an older timeline or a trial whose lines are
 withheld, including comparisons with hosted accounts. The market checks still run in either case.
 
+If the trial led to a withdrawal, the timeline can show a summary between the two lines.
+When the strategy is available, the reader checks that the summary names the same trial
+and strategy and gives the reasons in the closing line. The count of original lines stays at two.
+
 A match tells you the files agree with the timeline you saved. The two lines can be far apart.
 [Checking the chain](record.md) takes a copy of the record.
 
@@ -107,6 +111,14 @@ exposure when the portfolio's recent volatility exceeds its target. With
 Empty slots leave cash. If one market cannot trade, its position stays fixed
 and the remaining trades must fit the available capital. A cross-sectional
 momentum strategy (`xsmom`) can use slots or either volatility target.
+
+A long `listing` strategy can buy a newly listed market after its warm-up,
+even between half-year boundaries. It signals a purchase when the daily close
+exceeds the close `n` bars earlier. The first daily price in the archive is day
+one. The strategy stops signalling purchases after `days` bars. A missing
+trade can delay the exit. The passive comparison skips markets that joined
+after the boundary. This rule needs a confirmed daily archive and slots or
+either volatility target. It cannot rank markets by liquidity at the opening.
 
 A long `residual` strategy ranks the part of each market's return left after
 accounting for Bitcoin, the average of Bitcoin and Ether, or the average

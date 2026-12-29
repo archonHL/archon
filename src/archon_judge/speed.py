@@ -118,6 +118,8 @@ def _panel_time(panel, candidate, repeats):
         ('dips', dict(n=2), inverse, 8, 5),
         ('residual', dict(days=5, factor='universe', score='cum', trade='revert', q=.5), slots, 7, 5),
     ])
+    if panel.interval == '1d':
+        examples.append(('listing', dict(n=3, days=18), slots, 7, 5))
     rows, cols = panel.close.shape
     if not rows or not cols or len(panel.names) != cols or panel.names.count('BTC') != 1:
         raise ValueError('the panel needs aligned markets including BTC')

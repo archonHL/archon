@@ -66,6 +66,7 @@ FAMILIES = {
     'breakout': ('n',),
     'breakout-trail': ('n', 'trail_pct'),
     'momentum': ('n',),
+    'listing': ('n', 'days'),
     'sma': ('n',),
     'sma-cross': ('fast', 'slow'),
     'xsmom': ('days', 'top', 'gate_days'),
@@ -155,7 +156,7 @@ class Procedure:
         elif self.replay and (
             self.family not in (
                 'hold', 'breakout', 'breakout-trail', 'sma', 'sma-cross', 'momentum', 'revert', 'burst',
-                'xsmom', 'flush', 'dips', 'residual',
+                'xsmom', 'flush', 'dips', 'residual', 'listing',
             )
             or self.construction.get('kind') not in ('equal', 'slots', 'inverse_vol', 'vol_target', 'slot_vol_target')
             or self.sides != 'long' or self.shorts
@@ -163,7 +164,7 @@ class Procedure:
                    or self.store and ':' in m for m in self.markets)
         ):
             raise ProcedureError('replay 5 needs a supported long rule and allocation')
-        if self.family in ('sma-cross', 'breakout-trail', 'flush', 'dips', 'residual') and not self.replay:
+        if self.family in ('sma-cross', 'breakout-trail', 'flush', 'dips', 'residual', 'listing') and not self.replay:
             raise ProcedureError(f'{self.family} needs replay 5')
         if self.family not in FAMILIES:
             raise ProcedureError(f'unknown family {self.family!r}')
@@ -245,7 +246,9 @@ class Procedure:
             raise ProcedureError('inverse_vol needs replay 5')
         if self.family == 'dips' and kind != 'inverse_vol':
             raise ProcedureError('dips needs inverse_vol')
-        if self.family in ('flush', 'residual') and kind not in ('slots', 'vol_target', 'slot_vol_target'):
+        if self.family == 'listing' and (self.interval != '1d' or self.liquid):
+            raise ProcedureError('listing needs daily closes without an opening liquidity ranking')
+        if self.family in ('flush', 'residual', 'listing') and kind not in ('slots', 'vol_target', 'slot_vol_target'):
             raise ProcedureError(f'{self.family} needs slots, vol_target or slot_vol_target')
         if self.family == 'xsmom' and kind in ('equal', 'inverse_vol'):
             # Both size over every market of the window, so holding the top k would invest about k/N.
@@ -351,6 +354,10 @@ class Procedure:
             raise ProcedureError('a portfolio is long_short exactly when a sleeve is')
         if self.depth > SLEEVE_DEPTH:
             raise ProcedureError('unexpected portfolio nesting')
+
+    @property
+    def lists(self) -> bool:
+        return self.family == 'listing' or any(p.lists for _, p in self.sleeves)
 
     @property
     def depth(self) -> int:

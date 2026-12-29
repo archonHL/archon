@@ -36,7 +36,17 @@ def _trial(timeline):
                 opened = saved
             elif saved.get('market_archive', True) is not True:
                 raise ValueError('the trial did not release its market archive')
-        record._links((openings[0], closed), timeline.get('chain_head_sha256'))
+        # Withdrawal is a summary between the two original lines.
+        links = (openings[0], closed)
+        if 'procedure' in timeline and len(rows) != 2:
+            notice = rows[1]
+            if (len(rows) != 3 or notice['kind'] != 'demotion' or 'line' in notice or notice['window'] != opened['seq']
+                    or type(notice['window']) is not int or type(notice['seq']) is not int
+                    or notice['procedure_hash'] != opened['procedure_hash'] or not notice['reasons']
+                    or notice['reasons'] != closed['reasons'] or not opened['seq'] < notice['seq'] < closed['seq']):
+                raise ValueError('expected only the scored trial and its own withdrawal')
+            links = rows
+        record._links(links, timeline.get('chain_head_sha256'))
         if 'procedure' in timeline:
             procedure = timeline['procedure']
             record._check_definition(procedure, opened['procedure_hash'], 'trial')
@@ -183,7 +193,7 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
             and (not result['record_lines'] or closed.get('market_archive') is not True)):
         raise ValueError('replay 5 needs both original lines and confirmed funding coverage')
     if procedure or history or selection:
-        if len(timeline['records']) != 2 or not result['record_lines'] or not result['procedure_verified']:
+        if not result['record_lines'] or not result['procedure_verified']:
             raise ValueError('replay needs both original lines and the published strategy')
         if selection and 'selection' not in opened:
             raise ValueError('the opening has no reference to an earlier test')
