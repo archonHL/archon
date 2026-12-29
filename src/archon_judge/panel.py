@@ -36,6 +36,7 @@ def _trial(timeline):
                 opened = saved
             elif saved.get('market_archive', True) is not True:
                 raise ValueError('the trial did not release its market archive')
+        record._links((openings[0], closed), timeline.get('chain_head_sha256'))
         if 'procedure' in timeline:
             procedure = timeline['procedure']
             record._check_definition(procedure, opened['procedure_hash'], 'trial')

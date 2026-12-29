@@ -293,7 +293,10 @@ archon-judge receipt timeline --posts posts --report report --panel market-timel
 The reader compares closing prices, trading flags, funding over each move,
 payouts and fees, even for a market the book never held. A match adds
 `market_window`, the opening line number of the archive's trial. You can
-combine this check with `--record` and `--hold`. Agreement between the files
+combine this check with `--record` and `--hold`. The reader checks adjacent
+market lines and all visible links between the two timelines when they name the
+same record head. If the market head appears in the supplied record, the reader
+also checks both market lines against that copy. Agreement between the files
 doesn't establish where the readings came from, so `market_data` stays
 under `unverified`.
 

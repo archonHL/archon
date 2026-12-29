@@ -1,5 +1,12 @@
 # What's new
 
+## 3.46.1 · Check links between published lines
+
+`panel` now rejects a close that contradicts the preceding opening.
+`receipt --panel` checks links across both timelines when they share a record head.
+If the supplied record includes the market head, the reader checks both market
+lines against it. A separate market archive still works for comparing prices.
+
 ## 3.46.0 · Replay volatility targets on a whole book
 
 An archived Rule 5 trial can now use `book_vol_pct` on a strategy, a sleeve

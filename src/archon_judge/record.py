@@ -160,6 +160,26 @@ def _replay_receipt(opened, closed, report, posts, *, hold=False, snapshot=None)
     return evidence
 
 
+def _links(items, head):
+    """Check every link exposed by these lines of one record, including a visible head."""
+    if head is not None and not re.fullmatch('[0-9a-f]{64}', head):
+        raise RecordError('invalid timeline head')
+    # A missing predecessor has a known fingerprint, even though we cannot check its contents.
+    known = {item['seq']: item['sha256'] for item in items}
+    if len(known) != len(items):
+        raise RecordError('two lines claim the same place in the record')
+    links = 0
+    for item in items:
+        previous = item['seq'] - 1
+        links += previous in known
+        predecessor = item['prev_sha256']
+        if not re.fullmatch('[0-9a-f]{64}', predecessor) or known.setdefault(previous, predecessor) != predecessor:
+            raise RecordError('two consecutive lines do not link')
+    if len(set(known.values())) != len(known) or head in known.values() and head != known[max(known)]:
+        raise RecordError('the fingerprints contradict the line numbers or head')
+    return links
+
+
 def verify_receipt(timeline: dict, *, history: bytes | None = None,
                    report: bytes | None = None, posts: bytes | None = None, hold: bool = False,
                    snapshot: tuple[dict, Path] | None = None) -> dict:
@@ -179,24 +199,22 @@ def verify_receipt(timeline: dict, *, history: bytes | None = None,
         receipt, opened, closed = rows
         if not receipt['seq'] < opened['seq'] < closed['seq']:
             raise RecordError('the outside trial is out of order')
-        # A missing predecessor has a known fingerprint, even though we cannot check its contents.
-        known = {item['seq']: item['sha256'] for item in items}
-        links = 0
-        for item in items:
-            previous = item['seq'] - 1
-            links += previous in known
-            if known.setdefault(previous, item['prev_sha256']) != item['prev_sha256']:
-                raise RecordError('two consecutive lines do not link')
         head = timeline['chain_head_sha256']
-        if len(set(known.values())) != len(known) or head in known.values() and head != known[closed['seq']]:
-            raise RecordError('the fingerprints contradict the line numbers or head')
+        links = _links(items, head)
         submission_counts(rows)
         if _submission_time(closed['written_utc']) > datetime.now(timezone.utc):
             raise RecordError('the recorded close is still in the future')
+        market_head = None
         if report is None and posts is None and not hold and snapshot is None:
             evidence, pending = {}, ['wallet_signature', 'report', 'posts']
         else:
             evidence = _replay_receipt(opened, closed, report, posts, hold=hold, snapshot=snapshot)
+            if snapshot is not None:
+                # The panel reader checked the market pair. A common head can expose more links.
+                market = [row for row in snapshot[0]['records'] if row['kind'] in ('window-open', 'window-close')]
+                market_head = snapshot[0].get('chain_head_sha256')
+                if market_head == head:
+                    _links(items + market, head)
             pending = ['wallet_signature', 'post_signatures', 'arrival_times', 'market_data']
     except RecordError:
         raise
@@ -206,14 +224,23 @@ def verify_receipt(timeline: dict, *, history: bytes | None = None,
         pending[:0] = ['full_chain', 'chain_head']
     else:
         chain, tip = read_chain(history)
+
         # A saved timeline can predate the reader's copy. Check only the count through its published head.
-        through = len(chain) if head == tip else next((r['seq'] - 1 for r in chain if r.get('prev_sha256') == head), 0)
-        if through < closed['seq']:
-            raise RecordError('the supplied record does not reach this trial and its published head')
-        for item in items:
-            n = item['seq']
-            if (chain[n]['prev_sha256'] if n < len(chain) else tip) != item['sha256']:
-                raise RecordError(f'line {n} differs from the supplied record')
+        def check_rows(entries, stamp, *, independent=False):
+            end = len(chain) if stamp == tip else next((r['seq'] - 1 for r in chain if r.get('prev_sha256') == stamp), 0)
+            if independent and not end:
+                return  # A separate archive can name a different record.
+            for item in entries:
+                n = item['seq']
+                if n > end:
+                    raise RecordError('the supplied record does not reach this trial and its published head')
+                if (chain[n]['prev_sha256'] if n < len(chain) else tip) != item['sha256']:
+                    raise RecordError(f'line {n} differs from the supplied record')
+            return end
+
+        through = check_rows(items, head)
+        if market_head:
+            check_rows(market, market_head, independent=True)
         attempts = submission_counts(chain[:through])[receipt['store']]
         evidence.update(through_line=through, track_attempts=sum(attempts.values()),
                         alias_attempts=attempts[receipt['submitter']])
