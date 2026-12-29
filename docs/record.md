@@ -276,6 +276,28 @@ the [extra fee](standard.md#costs). The last close must value all open positions
 The files alone cannot establish who signed, when a post arrived or where the market
 data came from. These remain under `unverified`. A matching replay awards no score.
 
+### Compare a book with holding
+
+For a completed book that names its markets, install the replay extra from
+this repository and add `--hold` to the same command.
+
+```sh
+python -m pip install '.[replay]'
+archon-judge receipt timeline --record record.jsonl --posts posts --report report --hold
+```
+
+The comparison splits one unit equally among the markets that could trade
+at the opening close. It buys once, pays fees and funding, and keeps any
+settlement proceeds in cash. If none could trade, it holds cash throughout.
+An unsettled holding needs a tradable price at the final close.
+
+`levels` gives each portfolio's return and maximum drawdown in percent at
+both costs. At the usual cost, `daily_book` gives the book's log return
+between consecutive UTC midnights. `daily_excess` subtracts the hold's
+log return for the same day. Each key gives the ending midnight in Unix
+milliseconds. A trial that starts at 04:00 UTC has one fewer complete day
+than a trial of the same length starting at midnight.
+
 ## Checking a revealed commitment
 
 A commitment lets someone fix an idea today and show it later. They publish a fingerprint of the idea

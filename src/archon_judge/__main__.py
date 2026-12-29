@@ -396,6 +396,7 @@ def parser() -> argparse.ArgumentParser:
     receipt.add_argument('--record', type=Path, metavar='RECORD', help='check the lines and head in a saved record')
     receipt.add_argument('--posts', type=Path, help='post log for this completed book, used with --report')
     receipt.add_argument('--report', type=Path, help='book report to replay at both costs, used with --posts')
+    receipt.add_argument('--hold', action='store_true', help='compare a named book with holding its opening markets')
 
     rv = sub.add_parser('verify-reveal', help='check a revealed salt and body against a commitment')
     rv.add_argument('commitment', metavar='DIGEST', help='the SHA256 digest, as 64 hexadecimal characters')
@@ -427,7 +428,7 @@ def run(args: argparse.Namespace) -> int:
         if args.command == 'receipt':
             result = record.verify_receipt(read(args.timeline), history=args.record.read_bytes() if args.record else None,
                                            posts=args.posts.read_bytes() if args.posts else None,
-                                           report=args.report.read_bytes() if args.report else None)
+                                           report=args.report.read_bytes() if args.report else None, hold=args.hold)
             print(json.dumps(result, allow_nan=False))
             return 0
         result = panel.verify(read(args.timeline), args.archive, read(args.book) if args.book else None,

@@ -224,3 +224,46 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
     result['book'] = book.replay({**targets, 'extra_fee_bps': [fees[j] for j in columns], 'bars': bars},
                                  require_valued=execution is not None)
     return result
+
+
+def compare_hold(names, interval, bars, fees, replay):
+    """Compare verified book curves with buying the tradable opening markets once."""
+    try:
+        import numpy as np
+    except ModuleNotFoundError as exc:
+        raise record.RecordError('install the replay extra to compare with holding') from exc
+    from . import market, score
+
+    grid = np.asarray(replay['ms'])
+    prices = np.array([bar['close'] for bar in bars], dtype=float)
+    flags = np.array([bar['tradable'] for bar in bars])
+    funding = np.zeros_like(prices)
+    funding[:-1] = [bar['funding'] for bar in bars[1:]]  # the report stamps each payment at the end
+    events = {}
+    for i, bar in enumerate(bars):
+        for j, price in enumerate(bar.get('payout', ())):
+            if price:
+                events.setdefault(j, (bar['ms'], price))  # proceeds stay in cash after the first payout
+                if not flags[i, j]:
+                    prices[i, j] = price
+    first, last = np.zeros(len(names), int), len(grid) - 1
+    panel = market.Panel(names, grid, prices, funding, first, np.full(len(names), last), first, interval,
+                         record.HYPERLIQUID_ALL, np.asarray(fees), trading=flags, observed=flags, events=events)
+    owned = np.flatnonzero(flags[0])
+    if len(panel.unpriced(0, last, owned)):
+        raise record.RecordError('the hold has no executable price at the final close')
+    result = {'levels': {}}
+    for row in replay['curves']:
+        fee, curve = row['fee_bps'], np.asarray(row['equity'])
+        with np.errstate(over='ignore', invalid='ignore'):
+            hold = score.passive_hold(panel, 0, last, owned, fee / 10_000, 0)
+        if not np.isfinite(hold).all():
+            raise record.RecordError('the hold exceeds the range of the calculation')
+        result['levels'][str(fee)] = dict(
+            fee_bps=fee, return_pct=score.return_pct(curve), drawdown_pct=score.drawdown_pct(curve),
+            hold_return_pct=score.return_pct(hold), hold_drawdown_pct=score.drawdown_pct(hold))
+        if fee == score.FEE_BPS:
+            daily, days = score.daily_log(grid, curve)
+            excess = daily - score.daily_log(grid, hold)[0]
+            result.update(daily_book=score._series(days, daily), daily_excess=score._series(days, excess))
+    return result

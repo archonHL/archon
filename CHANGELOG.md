@@ -1,5 +1,11 @@
 # What's new
 
+## 3.44.0 · Compare a completed book with holding
+
+Use [`receipt --hold`](docs/record.md#compare-a-book-with-holding) to see how
+a named book did against buying its opening markets once. The comparison gives
+returns and drawdowns at both costs and the daily difference at the usual cost.
+
 ## 3.43.1 · Check trading flags throughout the book
 
 For a book registered with market names, `receipt` now refuses a report
