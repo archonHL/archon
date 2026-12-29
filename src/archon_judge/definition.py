@@ -143,14 +143,13 @@ class Procedure:
             raise ProcedureError('unsupported replay or nested market clock')
         if self.replay and self.sleeves:
             if (any(child.sleeves for _, child in self.sleeves)
-                    or self.construction.keys() - {'kind', *CONSTRUCTIONS['sleeves'], 'halflife_days'}):
+                    or self.construction.keys() - {'kind', *CONSTRUCTIONS['sleeves'], 'halflife_days', 'book_vol_pct'}):
                 raise ProcedureError('replay 5 needs a single layer of long rules')
         elif self.replay and (
             self.family not in (
                 'hold', 'breakout', 'breakout-trail', 'sma', 'sma-cross', 'momentum', 'revert', 'burst', 'xsmom'
             )
             or self.construction.get('kind') not in ('equal', 'slots', 'vol_target', 'slot_vol_target')
-            or 'book_vol_pct' in self.construction
             or self.sides != 'long' or self.shorts
             or any(not isinstance(m, str) or not re.fullmatch(r'(?:[a-z0-9]{1,10}:)?[a-zA-Z0-9_.-]{1,20}', m)
                    or self.store and ':' in m for m in self.markets)

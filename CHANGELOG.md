@@ -1,5 +1,11 @@
 # What's new
 
+## 3.46.0 · Replay volatility targets on a whole book
+
+An archived Rule 5 trial can now use `book_vol_pct` on a strategy, a sleeve
+or the portfolio that holds it. The replay waits for prices before changing
+the allocation and keeps any cash reserve when the underlying book loses its capital.
+
 ## 3.45.0 · Check a book against a separate market archive
 
 Add [`--panel`](docs/record.md#check-the-market-data) to a receipt replay to compare

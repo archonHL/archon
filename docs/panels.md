@@ -109,10 +109,17 @@ Each part of a portfolio can use a different set of classes.
 
 A portfolio can combine these strategies at the same interval. Each part, called a sleeve,
 uses rule 5. The portfolio can apply `btc_sma`, `btc_fall` or both to all its holdings.
-It cannot add extra scaling or hold another portfolio.
+A portfolio cannot hold another portfolio.
 The closing line must confirm the market archive. At a rebalance, a sleeve with a holding
 that cannot trade keeps its capital. The reader charges only the transfers that can execute.
 Money assigned to a liquidated sleeve stays in cash until its next book.
+
+The optional `book_vol_pct` setting targets annual volatility for one strategy, one
+sleeve or the whole portfolio. The reader uses the last 60 daily returns
+of the unscaled book to set exposure at the opening of each period and at UTC midnight.
+It waits to resize if any holding lacks a price. If the underlying book loses all
+its capital, any cash kept in reserve remains. The closing line must confirm the
+market archive.
 
 If a Bitcoin filter changes at a close, the portfolio waits for prices on every
 position that would have to trade. A market that has already paid out needs no

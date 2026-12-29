@@ -37,6 +37,7 @@ from ._prices import (
     _partial_trade,
     _period,
     _queue,
+    _rolling,
     _sleeve_allocation,
     _window_volatility,
     btc_fall_pct,
@@ -311,7 +312,7 @@ def window_book(
     if 'top_per_side' in proc.construction:
         return concentrated(proc, params, panel, i0, i1, members, fee, memo, held)
     if 'book_vol_pct' in proc.construction:
-        return scaled(proc, params, panel, i0, i1, members, fee, memo, held)
+        return scaled(proc, params, panel, i0, i1, members, fee, memo, held, incoming=incoming)
     kind = proc.construction['kind']
     if kind == 'sleeves':
         parts = memo.get(('parts', fee))
@@ -778,9 +779,12 @@ def scaled(
     fee: float,
     memo: dict,
     held: np.ndarray | None = None,
+    *,
+    incoming: _Incoming | None = None,
 ) -> np.ndarray:
     base, g = (proc.unscaled, panel.grid)
-    C, H = _positions(base, params, panel, i0, i1, members, fee, memo)
+    settled = _Incoming() if incoming is not None else None
+    C, H = _positions(base, params, panel, i0, i1, members, fee, memo, settled)
     iw = replayed_from(panel, i0)
     seeded = bought(proc, panel, i0, members)
     if len(seeded):
@@ -796,47 +800,8 @@ def scaled(
 
     if iw < i0:
         days = replayed_days()
-    target, year = (proc.construction['book_vol_pct'] / 100, math.sqrt(YEAR_DAYS))
-    V, equity, mark, out, want = 0.0, 1.0, 0, [1.0], 1.0
-    at = i0
-    for t in range(at, i1 + 1):
-        r = t - i0
-        if C[r] <= 0:
-            if held is not None:
-                held[r:] = 0.0
-            return np.array(out + [equity] * (i1 - t))
-        if g[t] % DAY_MS == 0 or not r:
-            if r:
-                days.append(float(np.log(max(C[r], 1e-12) / max(C[mark], 1e-12))))
-                mark = r
-            want = (
-                1.0
-                if len(days) < SCALE_DAYS
-                else float(
-                    np.clip(target / max(float(np.std(days[-SCALE_DAYS:])) * year, 1e-09), SCALE_LEAST, SCALE_MOST)
-                )
-            )
-        gross, held_k = (float(np.abs(H[r]).sum()), V / equity)
-        k = min(want, MAX_LEVERAGE / gross) if gross > 0 else want
-        reset = not r or abs(k - held_k) >= SCALE_BAND * held_k or held_k * gross > MAX_LEVERAGE
-        if reset:
-            new = k * equity
-            if r:
-                f = panel.fees(fee, members)
-                equity -= abs(new - V) * (f * gross if np.ndim(f) == 0 else float(np.abs(H[r]) @ f))
-                new = k * equity
-            V = new
-        if held is not None:
-            held[r] = V * H[r] / equity if equity > 0 else 0.0
-        if t == i1:
-            break
-        step = C[r + 1] / C[r] if C[r] > 0 else 0.0
-        equity = equity + V * (step - 1)
-        V *= step
-        if equity <= 0:
-            return np.array(out + [0.0] * (i1 - t))
-        out.append(equity)
-    return np.array(out)
+    return _scaled_book(proc, panel, i0, i1, members, fee, C, H, days, bool(proc.replay), held,
+                        incoming=incoming, settled=settled)
 
 
 def concentrated(
@@ -1108,7 +1073,8 @@ def registered(opened, closed, doc, header, data, at, rows, fields, execution):
     if proc.hash != opened['procedure_hash']:
         raise ValueError('the reconstructed strategy differs from its registration')
     if (proc.replay and closed.get('market_archive') is not True
-            and (proc.sleeves or header[0] == record.HYPERLIQUID_ALL or any(g['kind'] == 'funding' for g in proc.gates))):
+            and (proc.sleeves or 'book_vol_pct' in proc.construction or header[0] == record.HYPERLIQUID_ALL
+                 or any(g['kind'] == 'funding' for g in proc.gates))):
         raise ValueError('the closing line does not confirm funding coverage')
     cell = opened['cell']
     one = proc.pinned(cell)
@@ -1576,6 +1542,69 @@ def slot_weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int,
             panel.require_valued(t, members[h != 0])
         h, equity = _drift(h, equity, ret[t - start], F[t - i0], P, t - start, entry, guard,
                            incoming=incoming, row=t + 1 - i0, settled=panel.settled(t + 1, members))
+        if equity <= 0:
+            return np.array(out + [0.0] * (i1 - t))
+        out.append(equity)
+    return np.array(out) if run is None else run.end(out, held, incoming)
+
+
+def _scaled_book(proc, panel, i0, i1, members, fee, C, H, days, private_cash, held, *,
+                 incoming=None, settled=None, run=None):
+    """Scale the underlying curve C and positions H using only daily changes through each decision."""
+    target, year = proc.construction['book_vol_pct'] / 100, math.sqrt(YEAR_DAYS)
+    V, equity, mark, out, want, reserve = 0.0, 1.0, 0, [1.0], 1.0, 0.0
+    g, at = panel.grid, i0
+    if run is not None and run.state is not None:
+        at, out, (V, equity, mark, want, reserve, days) = run.at, run.carry(held, incoming), run.state
+    # The unscaled curve is already known. Each target ends at its own midnight and uses the
+    # same contiguous run of daily returns. A resumed book starts from its last kept mark.
+    first = max(at, i0 + 1)
+    marks = np.flatnonzero(g[first:i1 + 1] % DAY_MS == 0) + (first - i0)
+    changes = days + [float(np.log(max(C[r], 1e-12) / max(C[prev], 1e-12)))
+                      for prev, r in zip((mark, *marks), marks)]
+    vols = _rolling(np.asarray(changes), SCALE_DAYS, np.std)[SCALE_DAYS - 1:]
+    targets = np.clip(target / np.maximum(vols * year, 1e-9), SCALE_LEAST, SCALE_MOST)
+    for t in range(at, i1 + 1):
+        r = t - i0
+        if run is not None:
+            run.keep(t, V, equity, mark, want, reserve, days)
+        if incoming is not None:
+            if r in settled.losses or C[r] <= 0:
+                incoming.losses.add(r)
+            before = V / equity * settled.at(r, H[r])
+        if C[r] <= 0:
+            # The underlying book cannot restart; its lost allocation leaves only reserve cash.
+            if held is not None:
+                held[r:] = 0.0
+            return np.array(out + [equity] * (i1 - t))
+        if g[t] % DAY_MS == 0 or not r:
+            if r:
+                days.append(changes[len(days)])
+                mark = r
+            want = 1.0 if len(days) < SCALE_DAYS else float(targets[len(days) - SCALE_DAYS])
+        gross, held_k = float(np.abs(H[r]).sum()), V / equity
+        k = min(want, MAX_LEVERAGE / gross) if gross > 0 else want
+        reset = not r or abs(k - held_k) >= SCALE_BAND * held_k or held_k * gross > MAX_LEVERAGE
+        if panel.observed is not None and r:
+            reset = reset and panel.observed[t, members[H[r] != 0]].all()
+        if reset:
+            new = k * equity
+            if r:
+                f = panel.fees(fee, members, proc.costs, i0)
+                equity -= abs(new - V) * (f * gross if np.ndim(f) == 0 else float(np.abs(H[r]) @ f))
+                new = k * equity
+            V = new
+            if private_cash:
+                reserve = (1 - k) * equity
+        if held is not None:
+            held[r] = V * H[r] / equity if equity > 0 else 0.0
+            if incoming is not None:
+                incoming.record(r, before, held[r])
+        if t == i1:
+            break
+        step = C[r + 1] / C[r] if C[r] > 0 else 0.0
+        equity = reserve if private_cash and C[r + 1] == 0 else equity + V * (step - 1)
+        V *= step
         if equity <= 0:
             return np.array(out + [0.0] * (i1 - t))
         out.append(equity)
