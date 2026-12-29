@@ -92,6 +92,10 @@ strategies on Hyperliquid perpetuals with fixed charges. The strategy can hold, 
 breakout with or without a trailing exit, follow a simple moving average, trade a moving average crossover, follow momentum,
 trade mean reversion or buy after a sharp rise. It can name markets and wait one bar before trading.
 
+A strategy can also select asset classes. For example, a strategy limited to stocks
+can use a market labelled Stocks in the archive. It excludes unlabelled markets.
+Each part of a portfolio can use a different set of classes.
+
 A portfolio can combine these strategies at the same interval. Each part, called a sleeve,
 uses rule 5. The portfolio can apply `btc_sma`, `btc_fall` or both to all its holdings.
 It cannot add extra scaling or hold another portfolio.

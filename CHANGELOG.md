@@ -1,5 +1,11 @@
 # What's new
 
+## 3.41.0 · Replay a strategy by asset class
+
+Rule 5 can now limit a strategy or a part of a portfolio to its registered asset
+classes. The reader uses the labels in the original market archive. An unlabelled
+market stays out of a class selection.
+
 ## 3.40.0 · Replay a breakout with a trailing exit
 
 The reader can follow a rule 5 breakout from entry through the highest close and its

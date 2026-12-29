@@ -148,7 +148,7 @@ class Procedure:
         elif self.replay and (
             self.family not in ('hold', 'breakout', 'breakout-trail', 'sma', 'sma-cross', 'momentum', 'revert', 'burst')
             or self.construction != {'kind': 'equal'} or self.sides != 'long'
-            or self.classes or self.sleeves or self.shorts
+            or self.sleeves or self.shorts
             or any(not isinstance(m, str) or not re.fullmatch(r'(?:[a-z0-9]{1,10}:)?[a-zA-Z0-9_.-]{1,20}', m)
                    or self.store and ':' in m for m in self.markets)
         ):
