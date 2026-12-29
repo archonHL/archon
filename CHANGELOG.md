@@ -1,5 +1,12 @@
 # What's new
 
+## 3.51.1 · Check trial dates against the market archive
+
+With the original opening and closing lines, both `panel` and `receipt`
+check that a Rule 5 trial starts at the next close and lasts 50 days.
+These checks work even when the strategy stays private. If the opening
+also records the boundaries in milliseconds, they must match the dates.
+
 ## 3.51.0 · Compare ten price calculations
 
 `archon-judge speed` now checks purchases after a selloff, buying in steps

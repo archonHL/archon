@@ -160,6 +160,12 @@ def verify(timeline: dict, path: Path, targets: dict | None = None, *,
         times, evidence, execution = _clock(data, at, header, version)
         if evidence and version is not None and venue != opened['venue']:
             raise ValueError('the market venue differs from the original opening')
+        if version == windows.NEW_REPLAY and 'line' in closed and 'procedure' not in timeline:
+            # The rule 5 header gives the bar width even without the registered strategy.
+            if 'start_ms' in opened or 'end_ms' in opened:
+                record._check_opening(opened, None, 'trial')
+            if (start, end) != windows.opening(record._ms(opened['written_utc']), windows.width_ms(interval)):
+                raise ValueError('the window must start at the next close and run for the full term')
         count = len(times)
         first, last = times.index(start), times.index(end)
         if times[-1] > written or type(paper['bars']) is not int or last - first != paper['bars']:

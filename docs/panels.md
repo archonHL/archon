@@ -43,7 +43,9 @@ prices and `--screen` to score that history. [Use your own weights](#use-your-ow
 For a trial scored from market data alone, the single-trial timeline can also include the original opening
 and closing lines. Each `line` is the exact JSON text before the newline. Its UTF-8 bytes must have the
 SHA-256 shown in that entry. The command checks both fingerprints and checks that the displayed dates
-and score agree with the lines. It refuses an incomplete pair.
+and score agree with the lines. It refuses an incomplete pair. A Rule 5 archive gives the bar width
+even when the strategy stays private. The reader checks that the 50 days start at the next close
+and that any boundaries recorded in milliseconds agree with the dates.
 
 `record_lines` is 2 when both checks pass. It is 0 for an older timeline or a trial whose lines are
 withheld, including comparisons with hosted accounts. The market checks still run in either case.
