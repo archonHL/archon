@@ -1514,7 +1514,7 @@ def weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, memb
 
 def slot_weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, members: np.ndarray, fee: float,
                     vol: _SlotVol, share: np.ndarray | None, held: np.ndarray | None = None, *,
-                    incoming: _Incoming | None = None, guard=None, run=None) -> np.ndarray:
+                    incoming: _Incoming | None = None, guard=None, run=None, stress: np.ndarray | None = None) -> np.ndarray | None:
     c = proc.construction
     K, bars, cadence, band = c['slots'], _bars(c['vol_days'], proc.interval), c['rebalance'], c['band_pct'] / 100
     halflife = _halflife(c, stores.bars_per_day(proc.interval))
@@ -1529,6 +1529,9 @@ def slot_weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int,
     # The inverse at a close uses only its own row. Start at the first rebalance after a resume.
     step, stop = max(1, VOL_BLOCK // max(1, len(members))), at
     fees = None
+    if stress is not None:
+        high = panel.fees(STRESS_FEE_BPS / 10_000, members, proc.costs, i0)
+        stress[0] = other = 1.
     due = _rebalance_closes(panel.grid[i0:i1 + 1], cadence, trading if panel.observed is not None else None)
     for t, rebalance in enumerate(due[at - i0:].tolist(), at):
         if run is not None:
@@ -1575,9 +1578,17 @@ def slot_weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int,
                 new = target
             if fees is None:
                 fees = panel.fees(fee, members, proc.costs, i0)
-            new, remaining = _weight_trade(panel, new, h, fees,
-                                            live=None if panel.observed is None else live)
-            equity *= remaining
+            if stress is None:
+                new, remaining = _weight_trade(panel, new, h, fees,
+                                                live=None if panel.observed is None else live)
+                equity *= remaining
+            else:
+                # All members trade at one rate. The same turnover pays each charge in market order.
+                turnover = np.abs(new - h).sum()
+                equity *= 1 - fees * turnover
+                other *= 1 - high * turnover
+                if not (equity > 0 and other > 0):
+                    return None
             entry = np.where((new < 0) & (h >= 0), P[t - start], entry)
             if incoming is not None:
                 incoming.record(t - i0, h, new)
@@ -1588,8 +1599,15 @@ def slot_weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int,
             break
         if panel.strict:
             panel.require_valued(t, members[h != 0])
-        h, equity = _drift(h, equity, ret[t - start], F[t - i0], P, t - start, entry, guard,
+        h, marked = _drift(h, equity if stress is None else 1., ret[t - start], F[t - i0], P, t - start, entry, guard,
                            incoming=incoming, row=t + 1 - i0, settled=panel.settled(t + 1, members))
+        if stress is None:
+            equity = marked
+        else:
+            # Mark a unit to get the exact multiplier, without dividing rounded account values.
+            equity *= marked
+            other *= marked
+            stress[t + 1 - i0] = other
         if equity <= 0:
             return np.array(out + [0.0] * (i1 - t))
         out.append(equity)
@@ -1745,24 +1763,48 @@ def traded_to(panel: Panel, W: np.ndarray | Callable, i0: int, i1: int, members:
     return np.array(out) if run is None else run.end(out, held, incoming)
 
 
+def _paid_slots(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, members: np.ndarray,
+                memo: dict, held: np.ndarray) -> bool:
+    """Fully tradable slots share positions only if both balances survive every charge and mark."""
+    X = exposure(proc, params, panel, i0, i1, members, memo)
+    stress = np.empty(i1 - i0 + 1)
+    base = slot_weights(proc, panel, X, i0, i1, members, FEE_BPS / 10_000,
+                        memo['vol'], memo['breadth'], held, stress=stress)
+    if base is None or not all((c > 0).all() and np.isfinite(c).all() for c in (base, stress)):
+        return False
+    if save := memo.get('for_sizing'):
+        save(proc, params, i0, i1, members, held, base, stress)
+    return True
+
+
 def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, members: np.ndarray, fee: float, memo: dict, held: np.ndarray | None=None) -> np.ndarray:
     K, rows = (proc.tranches, i1 - i0 + 1)
     whole = proc.untranched
-    H = np.zeros((rows, len(members)))
-    window_book(whole, params, panel, i0, i1, members, fee, memo, H)
     fees = panel.fees(fee, members, proc.costs, i0)
     batch = not panel.strict and hasattr(np, 'vecdot')
     uniform = np.ndim(fees) == 0
-    curves, factors = (memo.get('tranche_stress'), None)
-    if curves is not None and held is None and batch and uniform:
-        key = (i0, i1, members.tobytes(), hashlib.sha256(H).digest())
-        if fee == STRESS_FEE_BPS / 10000:
-            if (curve := curves.pop(key, None)) is not None:
-                return curve
-        elif fee == FEE_BPS / 10000 and 2 * (rows * K + len(proc.grid) * len(panel.grid)) <= 1 << 20:
+    curves = memo.get('tranche_stress') if held is None and batch and uniform else None
+    H, key, factors = (np.zeros((rows, len(members))), None, None)
+    if curves is not None:
+        if fee == FEE_BPS / 10000 and 2 * (rows * K + len(proc.grid) * len(panel.grid)) <= 1 << 20:
             stress = panel.fees(STRESS_FEE_BPS / 10000, members, proc.costs, i0)
             factors = np.empty((2 * rows, K))
             factors[0] = 1 / K
+        if proc.construction['kind'] == 'slot_vol_target' and 'book_vol_pct' not in proc.construction and (panel.replayed is None) and (not panel.payouts) and (panel.observed is None or panel.observed[i0:i1 + 1, members].all()):
+            cell = (i0, i1, members.tobytes(), json.dumps(params, sort_keys=True))
+            if fee == STRESS_FEE_BPS / 10000 and (curve := curves.pop(cell, None)) is not None:
+                return curve
+            if factors is not None:
+                if _paid_slots(whole, params, panel, i0, i1, members, memo, H):
+                    key = cell
+                else:
+                    H.fill(0)
+    if key is None:
+        window_book(whole, params, panel, i0, i1, members, fee, memo, H)
+        if curves is not None:
+            key = (i0, i1, members.tobytes(), hashlib.sha256(H).digest())
+            if fee == STRESS_FEE_BPS / 10000 and (curve := curves.pop(key, None)) is not None:
+                return curve
     squeeze, lim = (1 + whole.limits['squeeze_pct'] / 100, proc.limits)
     most, short_cap = (min(lim['max_gross'], MAX_LEVERAGE), lim['short_cap'])
     P, F = (panel.close[i0:i1 + 1, members], panel.funding[i0:i1, members])

@@ -1,5 +1,12 @@
 # What's new
 
+## 3.55.9 · Reuse fully funded positions at both fee levels
+
+The reader can now calculate staggered volatility slot positions once
+when all markets are tradable and the book stays funded at the higher
+fee. It checks capital after every charge and price change. Each replay
+still pays its own fees and funding.
+
 ## 3.55.8 · Calculate rebalance dates once per window
 
 The reader checks closing dates together. When every position keeps its
