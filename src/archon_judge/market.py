@@ -1777,6 +1777,111 @@ def _paid_slots(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, m
     return True
 
 
+def _turn_marks(panel, i0, i1, members):
+    """Return offsets of the scalar marks on other markets' settlement dates. None requires an individual walk."""
+    if panel.replayed is not None:
+        return None
+    if panel.observed is not None and not panel.observed[i0:i1 + 1, members].all():
+        return None
+    if panel.trading is not None and panel.trading is not panel.observed and not panel.trading[i0:i1 + 1, members].all():
+        return None
+    marks = []
+    for t, paid in panel.payouts.items():
+        if i0 < t <= i1:
+            if paid[members].any():
+                return None
+            marks.append(t - i0 - 1)
+    return marks
+
+
+def _turn_curves(H, P, F, ret, turn, K, squeeze, short_cap, most, fees, stress, marks):
+    """Price complete turns together. A tranche resets to the whole book at its turn. Before its next
+    reset its caps and marks depend only on that starting row, except for a short's original stop.
+    Decline the entire window on a possible stop, liquidation or loss of capital at either charge."""
+    rows, width = H.shape
+    if rows <= K or not np.array_equal(turn, (np.arange(rows) + turn[0]) % K):
+        return None
+    if not ((P > 0).all() and np.isfinite(P).all() and (ret > -1).all()):
+        return None
+
+    def cap(h):
+        target = np.maximum(h, -short_cap)
+        gross = np.abs(target).sum(axis=1)
+        over = gross > most
+        if np.count_nonzero(over):
+            target[over] *= (most / gross[over])[:, None]
+        return target
+
+    opening = cap(H)
+    short = opening < 0
+    limit = None
+    if short.any():
+        # Follow each tranche down its own column. A short retained at a reset keeps its entry.
+        # All tranches start together at row zero, even those whose first turn comes later.
+        starts = np.zeros(((rows + K - 1) // K, K, width), dtype=np.int32)
+        first = starts.reshape(-1, width)[:rows]
+        at = np.arange(rows)
+        first[:] = np.where(short[np.maximum(at - K, 0)], 0, at[:, None])
+        np.maximum.accumulate(starts, axis=0, out=starts)
+        limit = min(squeeze, LIQUIDATION) * P[first, np.arange(width)]
+        limit[~short] = np.inf
+
+    def place(table, age, values):
+        # The first opening also serves every tranche still waiting for its first turn.
+        table[age, turn[age + 1:K]] = values[0]
+        table[np.arange(age, len(table)), turn[:len(values)]] = values
+
+    due, factors = np.empty((rows, K)), np.empty((2 * rows, K))
+    factors[0] = 1 / K
+    before = np.empty_like(opening)
+    before[0] = 0.
+    h = opening
+    for age in range(K):
+        if age:
+            target = cap(h)
+            place(due, age, np.abs(target - h).sum(axis=1))
+            h = target
+        # Include the next turn's close, where a stop can precede a new target.
+        if limit is not None and (P[age + 1:] >= limit[:rows - age - 1]).any():
+            return None
+        growth = 1 + (np.vecdot(h[:-1], ret[age:]) - np.vecdot(h[:-1], F[age:]))
+        # _drift copies the price vector on a settlement bar, even if none of these markets pays.
+        # Keep its contiguous dot and the funding vector's original stride.
+        for r in marks:
+            if r >= age:
+                position = h[r - age]
+                growth[r - age] = 1 + (position @ ret[r].copy() - position @ F[r])
+        if not (growth > 0).all() or not np.isfinite(growth).all():
+            return None
+        place(factors[2::2], age, growth)
+        # Large products can inherit the returns' column stride. Caps and fees sum contiguous market rows.
+        h = np.multiply(h[:-1], 1 + ret[age:], order='C')
+        h /= growth[:, None]
+        if limit is not None and not np.array_equal(h < 0, short[:len(h)]):
+            return None
+        if age + 1 == K:
+            before[K:] = h
+        else:
+            before[age + 1] = h[0]
+    place(due, 0, np.abs(opening - before).sum(axis=1))
+
+    def price(rate):
+        # Accumulate in time order down each tranche, charging its own turnover before each mark.
+        factors[1::2] = 1 - rate * due
+        paid = np.multiply.accumulate(factors, axis=0)
+        if (paid > 0).all() and np.isfinite(paid).all():
+            curve = paid[::2].sum(axis=1)
+            curve[0] = 1.
+            return curve
+        return None
+
+    base = price(fees)
+    other = price(stress) if stress is not None else None
+    if base is not None and (stress is None or other is not None):
+        return base, other
+    return None
+
+
 def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, members: np.ndarray, fee: float, memo: dict, held: np.ndarray | None=None) -> np.ndarray:
     K, rows = (proc.tranches, i1 - i0 + 1)
     whole = proc.untranched
@@ -1784,17 +1889,16 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
     batch = not panel.strict and hasattr(np, 'vecdot')
     uniform = np.ndim(fees) == 0
     curves = memo.get('tranche_stress') if held is None and batch and uniform else None
-    H, key, factors = (np.zeros((rows, len(members))), None, None)
+    H, key, stress = (np.zeros((rows, len(members))), None, None)
+    marks = _turn_marks(panel, i0, i1, members) if curves is not None else None
     if curves is not None:
         if fee == FEE_BPS / 10000 and 2 * (rows * K + len(proc.grid) * len(panel.grid)) <= 1 << 20:
             stress = panel.fees(STRESS_FEE_BPS / 10000, members, proc.costs, i0)
-            factors = np.empty((2 * rows, K))
-            factors[0] = 1 / K
-        if proc.construction['kind'] == 'slot_vol_target' and 'book_vol_pct' not in proc.construction and (panel.replayed is None) and (not panel.payouts) and (panel.observed is None or panel.observed[i0:i1 + 1, members].all()):
+        if marks is not None and proc.construction['kind'] == 'slot_vol_target' and ('book_vol_pct' not in proc.construction):
             cell = (i0, i1, members.tobytes(), json.dumps(params, sort_keys=True))
             if fee == STRESS_FEE_BPS / 10000 and (curve := curves.pop(cell, None)) is not None:
                 return curve
-            if factors is not None:
+            if stress is not None:
                 if _paid_slots(whole, params, panel, i0, i1, members, memo, H):
                     key = cell
                 else:
@@ -1810,6 +1914,15 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
     P, F = (panel.close[i0:i1 + 1, members], panel.funding[i0:i1, members])
     ret = np.nan_to_num(P[1:] / P[:-1] - 1)
     turn = panel.grid[i0:i1 + 1] // stores.width_ms(proc.interval) % K
+    if marks is not None and 0 < H.size <= 2 * VOL_BLOCK and (rows * K <= VOL_BLOCK):
+        if (pair := _turn_curves(H, P, F, ret, turn, K, squeeze, short_cap, most, fees, stress, marks)):
+            if pair[1] is not None:
+                curves[key] = pair[1]
+            return pair[0]
+    factors = None
+    if stress is not None:
+        factors = np.empty((2 * rows, K))
+        factors[0] = 1 / K
     h, entry, equity, out = (np.zeros((K, len(members))), np.zeros((K, len(members))), np.full(K, 1 / K), [1.0])
     for r in range(rows):
         targets = h.copy()

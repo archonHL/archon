@@ -1,5 +1,12 @@
 # What's new
 
+## 3.55.10 · Group price and funding calculations between turns
+
+A staggered book can now calculate its marks in groups for markets that
+traded throughout the window. Each part still pays fees before every mark.
+A settlement in another market keeps the same price and funding calculation
+at that close. A settlement in this book keeps the full replay.
+
 ## 3.55.9 · Reuse fully funded positions at both fee levels
 
 The reader can now calculate staggered volatility slot positions once
