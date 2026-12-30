@@ -1,5 +1,12 @@
 # What's new
 
+## 3.55.8 · Calculate rebalance dates once per window
+
+The reader checks closing dates together. When every position keeps its
+slot in a full book, the reader skips a second comparison. It still
+rebalances on schedule and when a market trades again after a gap.
+Fees and funding are unchanged.
+
 ## 3.55.7 · Reuse matching trades in the higher-cost replay
 
 When staggered volatility slots choose identical positions at both costs,

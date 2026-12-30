@@ -1421,6 +1421,20 @@ def _drift(h: np.ndarray, equity: float, ret_t: np.ndarray, F_t: np.ndarray, P: 
     return marked, equity * (1 + step)
 
 
+def _rebalance_closes(grid: np.ndarray, cadence: str, observed: np.ndarray | None = None) -> np.ndarray:
+    """The first close, each new period and any market's first close back, using only adjacent rows."""
+    due = np.ones(len(grid), dtype=bool)
+    if cadence != 'bar':
+        period = _period(grid, cadence)
+        due[1:] = period[1:] != period[:-1]
+        if observed is not None and not observed.all():
+            step = max(1, VOL_BLOCK // max(1, observed.shape[1]))
+            for start in range(1, len(grid), step):
+                block = observed[start - 1:start + step]
+                due[start:start + step] |= (block[1:] & ~block[:-1]).any(axis=1)
+    return due
+
+
 def weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, members: np.ndarray, fee: float,
                    vol: np.ndarray, held: np.ndarray | None = None, *, incoming: _Incoming | None = None,
                    guard=None, run=None) -> np.ndarray:
@@ -1441,12 +1455,8 @@ def weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int, memb
     shorting = bool((X < 0).any())
     # The closes that trade whatever the book holds: the cadence's, a market seen again, and, without the
     # squeeze guard (which reads the holdings), a side that changed.
-    due = np.ones(rows, dtype=bool)
-    if cadence != 'bar':
-        period = _period(panel.grid[i0:i1 + 1], cadence)
-        due[1:] = period[1:] != period[:-1]
+    due = _rebalance_closes(panel.grid[i0:i1 + 1], cadence, obs)
     if obs is not None:
-        due[1:] |= (obs[1:] & ~panel.observed[ts[:-1, None], members]).any(axis=1)
         for t, paid in panel.payouts.items():
             if i0 < t <= i1 and (obs[t - i0] & (paid[members] > 0)).any():
                 due[t - i0] = True
@@ -1519,7 +1529,8 @@ def slot_weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int,
     # The inverse at a close uses only its own row. Start at the first rebalance after a resume.
     step, stop = max(1, VOL_BLOCK // max(1, len(members))), at
     fees = None
-    for t in range(at, i1 + 1):
+    due = _rebalance_closes(panel.grid[i0:i1 + 1], cadence, trading if panel.observed is not None else None)
+    for t, rebalance in enumerate(due[at - i0:].tolist(), at):
         if run is not None:
             run.keep(t, h, side, entry, equity)
         x, live = exposures[t - i0], trading[t - i0]
@@ -1527,20 +1538,23 @@ def slot_weights(proc: Procedure, panel: Panel, X: np.ndarray, i0: int, i1: int,
             x = guard.wants(x, h, entry, P[t - start], live, row=t)
         if t in panel.payouts:
             side = np.where(panel.payouts[t][members], 0., side)
-        before = side.copy()
-        keep = live & (np.sign(x) == side)
-        if panel.observed is not None:
+        keep = np.sign(x) == side
+        if panel.observed is None:
+            keep &= live
+        else:
             keep |= ~live
-        side = np.where(keep, side, 0.0)
-        free = K - np.count_nonzero(side)
+        kept = np.where(keep, side, 0.0)
+        # Keeping all K slots leaves no entry, exit or flip. The schedule can still require a trade.
+        free = K - np.count_nonzero(kept)
+        changed = False
         if free:
-            want = np.flatnonzero((side == 0) & (x != 0) & live)
+            want = np.flatnonzero((kept == 0) & (x != 0) & live)
             if len(want) > free:
                 want = want[_queue(proc, panel, t, members[want], x[want])[:free]]
-            side[want] = np.sign(x[want])
-        changed = side != before
-        resumed = panel.observed is not None and t > i0 and (live & ~panel.observed[t - 1, members]).any()
-        if _due(panel, t, i0, cadence) or changed.any() or resumed:
+            kept[want] = np.sign(x[want])
+            changed, side = kept != side, kept
+            rebalance |= changed.any()
+        if rebalance:
             if callable(vol):
                 inv = _inverse(vol(t)[members])
             else:
