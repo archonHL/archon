@@ -1794,10 +1794,49 @@ def _turn_marks(panel, i0, i1, members):
     return marks
 
 
+def _turn_stops(short, P, K, squeeze):
+    """Follow every tranche's shorts from their original entry to their first stop. ``short`` marks the whole
+    book's shorts by the row a tranche starts from. A short retained at a turn keeps its entry and one stopped
+    earlier enters again. Returns the shorts refused at their own turn, then the row, market and age of each
+    stop between turns. None if a close could liquidate one instead."""
+    rows = len(short)
+    peak = np.full(short.shape, -np.inf)  # the highest close before the next turn
+    for age in range(1, min(K, rows)):
+        np.maximum(peak[:-age], P[age:], out=peak[:-age])
+    opened, refused = np.zeros_like(short), np.zeros_like(short)
+    entry, ages = np.empty(short.shape), np.full(short.shape, K, dtype=np.int32)
+    stops = []
+    # All tranches start together at row zero, even those whose first turn comes later.
+    for lo, hi in ((0, 1), (1, K), *((r, r + K) for r in range(K, rows, K))):
+        at = np.arange(lo, min(hi, rows))
+        px, wants = P[at], short[at]
+        if lo:
+            last = np.maximum(at - K, 0)
+            kept = opened[last] & (ages[last] >= (at - last)[:, None])
+            begun = entry[last]
+            if (kept & (px >= LIQUIDATION * begun)).any():
+                return None
+            refused[at] = kept & wants & (px >= squeeze * begun)
+            entry[at] = np.where(kept & wants, begun, px)
+        else:
+            entry[at] = px
+        opened[at] = wants & ~refused[at]
+        r, c = np.nonzero(opened[at] & (peak[at] >= min(squeeze, LIQUIDATION) * entry[at]))
+        if len(r):
+            r += lo
+            closes = P[np.minimum(r[:, None] + np.arange(1, K), rows - 1), c[:, None]]
+            first = (closes >= min(squeeze, LIQUIDATION) * entry[r, c][:, None]).argmax(axis=1)
+            if (closes[np.arange(len(r)), first] >= LIQUIDATION * entry[r, c]).any():
+                return None
+            ages[r, c] = first + 1
+            stops.append((r, c, first + 1))
+    return refused, [np.concatenate(x) for x in zip(*stops)]
+
+
 def _turn_curves(H, P, F, ret, turn, K, squeeze, short_cap, most, fees, stress, marks):
     """Price complete turns together. A tranche resets to the whole book at its turn. Before its next
-    reset its caps and marks depend only on that starting row, except for a short's original stop.
-    Decline the entire window on a possible stop, liquidation or loss of capital at either charge."""
+    reset its caps and marks depend only on that starting row and on when each short stops (``_turn_stops``).
+    Decline the entire window on a possible liquidation or loss of capital at either charge."""
     rows, width = H.shape
     if rows <= K or not np.array_equal(turn, (np.arange(rows) + turn[0]) % K):
         return None
@@ -1812,19 +1851,20 @@ def _turn_curves(H, P, F, ret, turn, K, squeeze, short_cap, most, fees, stress, 
             target[over] *= (most / gross[over])[:, None]
         return target
 
-    opening = cap(H)
-    short = opening < 0
-    limit = None
-    if short.any():
-        # Follow each tranche down its own column. A short retained at a reset keeps its entry.
-        # All tranches start together at row zero, even those whose first turn comes later.
-        starts = np.zeros(((rows + K - 1) // K, K, width), dtype=np.int32)
-        first = starts.reshape(-1, width)[:rows]
-        at = np.arange(rows)
-        first[:] = np.where(short[np.maximum(at - K, 0)], 0, at[:, None])
-        np.maximum.accumulate(starts, axis=0, out=starts)
-        limit = min(squeeze, LIQUIDATION) * P[first, np.arange(width)]
-        limit[~short] = np.inf
+    # A stop is taken out before the caps, as in the walk of each row.
+    short, stops, open_h = (H < 0) & (short_cap > 0), (), H
+    cols = np.flatnonzero(short.any(axis=0))
+    if len(cols):
+        if (found := _turn_stops(short[:, cols], P[:, cols], K, squeeze)) is None:
+            return None
+        refused, stops = found
+        if refused.any():
+            open_h = H.copy()
+            r, c = np.nonzero(refused)
+            open_h[r, cols[c]], short[r, cols[c]] = 0., False
+    opening = cap(open_h)
+    if not np.array_equal(opening < 0, short):
+        return None
 
     def place(table, age, values):
         # The first opening also serves every tranche still waiting for its first turn.
@@ -1838,12 +1878,14 @@ def _turn_curves(H, P, F, ret, turn, K, squeeze, short_cap, most, fees, stress, 
     h = opening
     for age in range(K):
         if age:
-            target = cap(h)
+            wanted = h
+            if stops and (now := stops[2] == age).any():
+                r, c = stops[0][now], cols[stops[1][now]]
+                wanted = h.copy()
+                wanted[r, c], short[r, c] = 0., False
+            target = cap(wanted)
             place(due, age, np.abs(target - h).sum(axis=1))
             h = target
-        # Include the next turn's close, where a stop can precede a new target.
-        if limit is not None and (P[age + 1:] >= limit[:rows - age - 1]).any():
-            return None
         growth = 1 + (np.vecdot(h[:-1], ret[age:]) - np.vecdot(h[:-1], F[age:]))
         # _drift copies the price vector on a settlement bar, even if none of these markets pays.
         # Keep its contiguous dot and the funding vector's original stride.
@@ -1857,7 +1899,7 @@ def _turn_curves(H, P, F, ret, turn, K, squeeze, short_cap, most, fees, stress, 
         # Large products can inherit the returns' column stride. Caps and fees sum contiguous market rows.
         h = np.multiply(h[:-1], 1 + ret[age:], order='C')
         h /= growth[:, None]
-        if limit is not None and not np.array_equal(h < 0, short[:len(h)]):
+        if len(cols) and not np.array_equal(h < 0, short[:len(h)]):
             return None
         if age + 1 == K:
             before[K:] = h

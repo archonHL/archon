@@ -1,5 +1,11 @@
 # What's new
 
+## 3.55.11 · Keep stopped shorts in the grouped calculation
+
+A staggered long and short book now keeps the grouped calculation when a
+short is bought back at its stop. Each stop still happens at its own close
+and before that close's fees. A possible liquidation keeps the full replay.
+
 ## 3.55.10 · Group price and funding calculations between turns
 
 A staggered book can now calculate its marks in groups for markets that
