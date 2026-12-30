@@ -1,5 +1,12 @@
 # What's new
 
+## 3.55.7 · Reuse matching trades in the higher-cost replay
+
+When staggered volatility slots choose identical positions at both costs,
+the reader can reuse the trades and price changes for that window. It
+still charges the higher fee on every trade. A change in any weight or
+a missing closing price keeps the calculations separate.
+
 ## 3.55.6 · Calculate fees faster for staggered positions
 
 When all markets have a price at the close and share one fee rate, the

@@ -142,9 +142,9 @@ def _select(proc, panel, fee, memo, *, settle=False):
     }
 
 
-def walk(proc: Procedure, panel: Panel, fee_bps: float) -> dict:
+def walk(proc: Procedure, panel: Panel, fee_bps: float, *, _tranche_stress=None) -> dict:
     """Join the test windows chosen on earlier closes at this cost. Keep both comparison curves."""
-    exposures = {'replay_version': proc.replay or 2}
+    exposures = {'replay_version': proc.replay or 2, 'tranche_stress': _tranche_stress}
     fee = fee_bps / 10_000
     s = _select(proc, panel, fee, exposures)
     a, _, owned = s['hold_spans'][s['first']]
@@ -177,7 +177,8 @@ def both(proc: Procedure, panel: Panel, *, version: int) -> dict:
         raise StandardError('expected aligned and increasing closes')
     if any(getattr(panel, name, None) is None for name in proc.panel_inputs):
         raise StandardError('historical selection needs every input for the entire grid')
-    return {str(cost): walk(proc, panel, cost) for cost in (FEE_BPS, STRESS_FEE_BPS)}
+    curves = {} if proc.tranches and proc.construction['kind'] == 'slot_vol_target' else None
+    return {str(cost): walk(proc, panel, cost, _tranche_stress=curves) for cost in (FEE_BPS, STRESS_FEE_BPS)}
 
 
 def through_opening(panel: Panel, end: int, *, declared: tuple = ()) -> Panel:

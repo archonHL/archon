@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import dataclass, field
@@ -1735,15 +1736,25 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
     whole = proc.untranched
     H = np.zeros((rows, len(members)))
     window_book(whole, params, panel, i0, i1, members, fee, memo, H)
+    fees = panel.fees(fee, members, proc.costs, i0)
+    batch = not panel.strict and hasattr(np, 'vecdot')
+    uniform = np.ndim(fees) == 0
+    curves, factors = (memo.get('tranche_stress'), None)
+    if curves is not None and held is None and batch and uniform:
+        key = (i0, i1, members.tobytes(), hashlib.sha256(H).digest())
+        if fee == STRESS_FEE_BPS / 10000:
+            if (curve := curves.pop(key, None)) is not None:
+                return curve
+        elif fee == FEE_BPS / 10000 and 2 * (rows * K + len(proc.grid) * len(panel.grid)) <= 1 << 20:
+            stress = panel.fees(STRESS_FEE_BPS / 10000, members, proc.costs, i0)
+            factors = np.empty((2 * rows, K))
+            factors[0] = 1 / K
     squeeze, lim = (1 + whole.limits['squeeze_pct'] / 100, proc.limits)
     most, short_cap = (min(lim['max_gross'], MAX_LEVERAGE), lim['short_cap'])
     P, F = (panel.close[i0:i1 + 1, members], panel.funding[i0:i1, members])
     ret = np.nan_to_num(P[1:] / P[:-1] - 1)
     turn = panel.grid[i0:i1 + 1] // stores.width_ms(proc.interval) % K
-    fees = panel.fees(fee, members, proc.costs, i0)
     h, entry, equity, out = (np.zeros((K, len(members))), np.zeros((K, len(members))), np.full(K, 1 / K), [1.0])
-    batch = not panel.strict and hasattr(np, 'vecdot')
-    uniform = np.ndim(fees) == 0
     for r in range(rows):
         targets = h.copy()
         targets[turn[r] if r else slice(None)] = H[r]
@@ -1762,11 +1773,15 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
             targets[over] *= (most / gross[over])[:, None]
         trade = equity > 0
         if uniform and full and trade.all():
-            equity *= 1 - fees * np.abs(targets - h).sum(axis=1)
+            turnover = np.abs(targets - h).sum(axis=1)
+            equity *= 1 - fees * turnover
+            if factors is not None:
+                factors[2 * r + 1] = 1 - stress * turnover
             if short_cap:
                 np.copyto(entry, P[r], where=(targets < 0) & (h >= 0))
             h = targets
         else:
+            factors = None
             if r and full:
                 changed = (targets != h).any(axis=1)
                 changed[turn[r]] = True
@@ -1789,7 +1804,10 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
             h *= 1 + ret[r]
             h /= growth[:, None]
             equity *= growth
+            if factors is not None:
+                factors[2 * r + 2] = growth
         else:
+            factors = None
             for q in np.flatnonzero(equity > 0):
                 if panel.strict:
                     panel.require_valued(i0 + r, members[h[q] != 0])
@@ -1798,6 +1816,12 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
         if np.count_nonzero(wiped):
             h[wiped], equity[wiped] = (0.0, 0.0)
         out.append(float(equity.sum()))
+    if factors is not None:
+        np.multiply.accumulate(factors, axis=0, out=factors)
+        if (factors > 0).all() and np.isfinite(factors).all():
+            curve = factors[::2].sum(axis=1)
+            curve[0] = 1.0
+            curves[key] = curve
     return np.array(out)
 
 
