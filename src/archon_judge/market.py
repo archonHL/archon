@@ -1743,29 +1743,39 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
     fees = panel.fees(fee, members, proc.costs, i0)
     h, entry, equity, out = (np.zeros((K, len(members))), np.zeros((K, len(members))), np.full(K, 1 / K), [1.0])
     batch = not panel.strict and hasattr(np, 'vecdot')
+    uniform = np.ndim(fees) == 0
     for r in range(rows):
         targets = h.copy()
         targets[turn[r] if r else slice(None)] = H[r]
-        with np.errstate(invalid='ignore'):
-            squeezed = (h < 0) & (targets < 0) & (P[r] >= squeeze * entry)
-        if panel.trading is not None:
-            squeezed |= ~panel.trading[i0 + r, members]
-        targets[squeezed] = 0.0
+        if short_cap:
+            with np.errstate(invalid='ignore'):
+                squeezed = (h < 0) & (targets < 0) & (P[r] >= squeeze * entry)
+            targets[squeezed] = 0.0
+        live = None if panel.observed is None else panel.observed[i0 + r, members]
+        full = live is None or live.all()
+        if panel.trading is not None and (not (full and panel.trading is panel.observed)):
+            targets[:, ~panel.trading[i0 + r, members]] = 0.0
         np.maximum(targets, -short_cap, out=targets)
         gross = np.abs(targets).sum(axis=1)
         over = gross > most
-        targets[over] *= (most / gross[over])[:, None]
-        live = None if panel.observed is None else panel.observed[i0 + r, members]
+        if np.count_nonzero(over):
+            targets[over] *= (most / gross[over])[:, None]
         trade = equity > 0
-        if r and (live is None or live.all()):
-            changed = (targets != h).any(axis=1)
-            changed[turn[r]] = True
-            trade &= changed
-        for q in np.flatnonzero(trade):
-            target, remaining = _weight_trade(panel, targets[q], h[q], fees, live=live, limit=most)
-            equity[q] *= remaining
-            entry[q] = np.where((target < 0) & (h[q] >= 0), P[r], entry[q])
-            h[q] = target
+        if uniform and full and trade.all():
+            equity *= 1 - fees * np.abs(targets - h).sum(axis=1)
+            if short_cap:
+                np.copyto(entry, P[r], where=(targets < 0) & (h >= 0))
+            h = targets
+        else:
+            if r and full:
+                changed = (targets != h).any(axis=1)
+                changed[turn[r]] = True
+                trade &= changed
+            for q in np.flatnonzero(trade):
+                target, remaining = _weight_trade(panel, targets[q], h[q], fees, live=live, limit=most)
+                equity[q] *= remaining
+                entry[q] = np.where((target < 0) & (h[q] >= 0), P[r], entry[q])
+                h[q] = target
         if held is not None:
             total = equity.sum()
             held[r] = equity @ h / total if total > 0 else 0.0
@@ -1773,7 +1783,7 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
             break
         settled = panel.settled(i0 + r + 1, members)
         with np.errstate(invalid='ignore'):
-            liquidated = ((h < 0) & (entry > 0) & (P[r + 1] >= LIQUIDATION * entry)).any()
+            liquidated = short_cap and ((h < 0) & (entry > 0) & (P[r + 1] >= LIQUIDATION * entry)).any()
         if batch and settled is None and (not liquidated) and (equity > 0).all():
             growth = 1 + (np.vecdot(h, ret[r]) - np.vecdot(h, F[r]))
             h *= 1 + ret[r]
@@ -1785,7 +1795,8 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
                     panel.require_valued(i0 + r, members[h[q] != 0])
                 h[q], equity[q] = _drift(h[q], equity[q], ret[r], F[r], P, r, entry[q], settled=settled)
         wiped = equity <= 0
-        h[wiped], equity[wiped] = (0.0, 0.0)
+        if np.count_nonzero(wiped):
+            h[wiped], equity[wiped] = (0.0, 0.0)
         out.append(float(equity.sum()))
     return np.array(out)
 

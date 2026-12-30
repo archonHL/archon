@@ -1,5 +1,12 @@
 # What's new
 
+## 3.55.6 · Calculate fees faster for staggered positions
+
+When all markets have a price at the close and share one fee rate, the
+reader can calculate fees for all funded tranches together. Each tranche
+still pays only on the positions it changes. Missing prices and separate
+market rates keep their individual calculations.
+
 ## 3.55.5 · Calculate volatility when positions need sizing
 
 A portfolio with a fixed number of positions may hold them for many
