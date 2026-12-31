@@ -14,6 +14,7 @@ from .market import (
     Panel,
     StandardError,
     first_test,
+    sold_late,
     window_book,
     bought,
     first_row,
@@ -90,7 +91,7 @@ def _select(proc, panel, fee, memo, *, settle=False):
     stamps = [g[a : b + 1] for a, b, _ in wins]
     segs = [
         [
-            _priced_book(_book_input(proc, params, a, memo, fee), params, panel, a, b, mem, fee, memo)
+            window_book(_book_input(proc, params, a, memo, fee), params, panel, a, b, mem, fee, memo)
             for a, b, mem in wins
         ]
         for params in proc.grid
@@ -142,11 +143,30 @@ def _select(proc, panel, fee, memo, *, settle=False):
     }
 
 
+def _scored(proc, panel, fee, memo, s):
+    """The test segments, each after the sales the one before it still owed. The last ends with a close for every
+    market it holds."""
+    out = s['oos']
+    if panel.trading is None:
+        return out
+    for i, ((a, b, members), pick) in enumerate(zip(s['wins'][s['first'] :], s['picks'], strict=True)):
+        if panel.trading[b, members].all() or out[i][-1] <= 0:
+            continue
+        params, held = proc.grid[pick], np.zeros((b - a + 1, len(members)))
+        window_book(_book_input(proc, params, a, memo, fee), params, panel, a, b, members, fee, memo, held)
+        if i + 1 < len(out):
+            out[i + 1] = sold_late(panel, out[i + 1], b, members, held[-1], fee, proc.costs)
+        else:
+            panel.require_resize(b, members[held[-1] != 0])
+    return out
+
+
 def walk(proc: Procedure, panel: Panel, fee_bps: float, *, _tranche_stress=None) -> dict:
     """Join the test windows chosen on earlier closes at this cost. Keep both comparison curves."""
     exposures = {'replay_version': proc.replay or 2, 'tranche_stress': _tranche_stress}
     fee = fee_bps / 10_000
     s = _select(proc, panel, fee, exposures)
+    s['oos'] = _scored(proc, panel, fee, exposures, s)
     a, _, owned = s['hold_spans'][s['first']]
     hold = passive_hold(panel, a, s['wins'][-1][1], owned, fee, proc.costs)
     return _walk_figures(proc, panel, fee_bps, exposures, s, hold)
@@ -349,19 +369,6 @@ def _charged(panel: Panel, fee_bps: float, costs: int = 0) -> float | dict:
     charged = fee_bps + np.broadcast_to(np.asarray(extra, float), (len(panel.names),))
     values = sorted(set(charged.tolist()))
     return values[0] if len(values) == 1 else {f'{v:g}': int((charged == v).sum()) for v in values}
-
-
-def _priced_book(proc, params, panel, a, b, members, fee, memo):
-    """A fitted return or a transfer into a fresh book needs an executable end for the positions held.
-    An unrelated missing quote is harmless. No failed cell can silently leave the comparison.
-    """
-    held = None
-    if panel.trading is not None and not panel.observed[b, members].all():
-        held = np.zeros((b - a + 1, len(members)))
-    curve = window_book(proc, params, panel, a, b, members, fee, memo, held)
-    if held is not None and curve[-1] > 0:
-        panel.require_resize(b, members[held[-1] != 0])
-    return curve
 
 
 def _walk_figures(proc: Procedure, panel: Panel, fee_bps: float, exposures: dict, s: dict, hold: np.ndarray) -> dict:

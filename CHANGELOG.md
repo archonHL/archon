@@ -1,5 +1,13 @@
 # What's new
 
+## 3.56.0 · Sell a silent market at its next price
+
+A strategy can hold a market that has no price when a half-year begins. The
+judge now sells it at its next price, and counts the change in price, the
+funding and the fee from that close. Until then the money in it can't buy
+anything else. The judge used to stop without a result. It still stops when
+the half-year or the test ends before the market trades again.
+
 ## 3.55.11 · Keep stopped shorts in the grouped calculation
 
 A staggered long and short book now keeps the grouped calculation when a

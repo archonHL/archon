@@ -879,8 +879,6 @@ def _spans(one, panel, i0, i1):
 
 
 def _started(proc, panel, i0, i1, fee, memo, *, settle=False):
-    from .fit import _priced_book
-
     settle = settle or bool(proc.replay and proc.gates)
     out = {}
     for name, sleeve in proc.sleeves:
@@ -895,7 +893,7 @@ def _started(proc, panel, i0, i1, fee, memo, *, settle=False):
         segs, at = [], []
         for w0, end in _history(proc, sleeve, panel, i0):
             mem = prepare(w0, end)
-            curve = _priced_book(sleeve, sleeve.grid[0], panel, w0, end, mem, fee, sub)
+            curve = window_book(sleeve, sleeve.grid[0], panel, w0, end, mem, fee, sub)
             segs.append(curve)
             at.append(panel.grid[w0 + bool(at) : end + 1])
         days = daily_log(np.concatenate(at), chain(segs))[0] if segs else np.zeros(0)
@@ -920,8 +918,8 @@ def continued(one, panel, i0, i1, fee, memo):
                 sub = dict(memo)
                 sub['parts', fee] = {n: {w0: p} for n, p in _started(one, panel, w0, w1, fee, sub).items()}
             h = np.zeros((w1 - w0 + 1, len(mem)))
-            segs.append(window_book(one, one.grid[0], panel, w0, w1, mem, fee, sub, h))
-            panel.require_resize(w0, cols[held[w0 - b0] != 0])
+            seg = window_book(one, one.grid[0], panel, w0, w1, mem, fee, sub, h)
+            segs.append(sold_late(panel, seg, w0, cols, held[w0 - b0], fee, one.costs))
             held[w0 - b0 :] = 0.0
             held[w0 - b0 : w1 - b0 + 1, [at[int(j)] for j in mem]] = h
         seed = max(w0, i0)
@@ -2034,6 +2032,63 @@ def tranched(proc: Procedure, params: dict, panel: Panel, i0: int, i1: int, memb
             curve[0] = 1.0
             curves[key] = curve
     return np.array(out)
+
+
+def late_sale(panel: Panel, j: int, a: int, end: int, fee: float, costs: int) -> tuple | None:
+    """How market ``j``, held into row ``a`` with no close there, leaves the book by row ``end``: at its next close or its
+    payout. The row, its price over the one it is carried at, the funding a unit pays until then and the fee."""
+    sold = panel.trading[a + 1:end + 1, j].copy()
+    if a < panel.paid_at[j] <= end:
+        sold[panel.paid_at[j] - a - 1] = True
+    if not sold.any():
+        return None
+    r = a + 1 + int(np.argmax(sold))
+    price = panel.close[r, j] / panel.close[a, j]
+    charged = panel.trading[r, j]  # a venue's payout bears no trade fee
+    return r, price, panel.funding[a:r, j].sum(), charged * panel.fees(fee, j, costs, a) * price
+
+
+def sold_late(panel: Panel, seg: np.ndarray, a: int, members: np.ndarray, held: np.ndarray, fee: float,
+              costs: int, *, open_end: bool = False) -> np.ndarray:
+    """``seg``, a fresh book's curve from row ``a``, with the sales the book before it still owed there.
+
+    ``held`` is that book's last weight in each of ``members``. A market with no close at ``a`` cannot be sold at the
+    change (``late_sale``). Until it is, its share of the capital stays with it at its last price and the new book runs
+    on the rest. The sale then pays its price change, funding and fee, and the new book buys what that frees at the same
+    fee. So every row reads closes up to itself. A short pays its whole loss: the price it opened at is not known here. A
+    curve that ends before the sale has no figure (``Panel.require_resize``) unless ``open_end``, as in a live book.
+    """
+    if panel.trading is None:
+        panel.require_resize(a, members[held != 0])
+        return seg
+    stuck = np.flatnonzero((held != 0) & ~panel.trading[a, members])
+    if not len(stuck):
+        return seg
+    end, sales = a + len(seg) - 1, {}
+    for k in stuck:
+        sale = late_sale(panel, members[k], a, end, fee, costs)
+        if sale is None and not open_end:
+            panel.require_resize(a, members[[k]])
+        r, price, paid, charge = sale or (end + 1, 1.0, 0.0, 0.0)
+        owed, buying, size = sales.get(r, (0.0, 0.0, 0.0))
+        w = abs(held[k])
+        sales[r] = (owed + held[k] * (price - 1 - paid) - w * charge,
+                    buying + w * panel.fees(fee, members[k], costs, a), size + w)
+    capital = max(1.0, np.abs(held).sum())
+    share = 1 - np.abs(held[stuck]).sum() / capital
+    grown = np.divide(seg[1:], seg[:-1], out=np.ones(len(seg) - 1), where=seg[:-1] > 0)
+    out = np.empty(len(seg))
+    out[0], at = seg[0], 0
+    for r in sorted(sales):
+        stop = min(r - a, end - a)
+        out[at + 1:stop + 1] = out[at] * (1 + share * (np.cumprod(grown[at:stop]) - 1))
+        if r > end:
+            return out
+        owed, buying, size = sales[r]
+        out[stop] = max(out[stop] * (1 - buying) + owed, 0.0)
+        share, at = share + size / capital, stop
+    out[at + 1:] = out[at] * np.cumprod(grown[at:])
+    return out
 
 
 def exposure_path(closes: Sequence[float], *, n: int, trail_pct: float, start: int) -> list[float]:
