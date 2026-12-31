@@ -25,8 +25,6 @@ judge's rules**, in plain words, and the code to apply them yourself.
 - **Here for the code?** [Watch the judge turn down a brilliant strategy](#how-do-you-tell-skill-from-luck), or
   [test your own](#judge-your-own-strategy).
 
-<a href="https://archon.quest/desk/"><img alt="The Archon portfolio's tested result after costs, drawn as a line of light beside Bitcoin and the S&P 500" src="https://archon.quest/og/portfolio.webp" width="100%"></a>
-
 <p align="center"><a href="https://archon.quest/desk/">See the desk at work</a>, with every idea counted, passed or failed.</p>
 
 ## Your account follows the portfolio
@@ -156,7 +154,7 @@ you use them.
 
 ## Questions people ask
 
-- **Before you pay**: [Is Archon legit? How do I check?](https://archon.quest/docs/is-archon-legit/) · [How has the portfolio done?](https://archon.quest/results/)
+- **Before you pay**: [Is Archon legit? How do I check?](https://archon.quest/docs/is-archon-legit/) · [Are the results real money?](https://archon.quest/docs/is-archon-legit/#are-the-results-real-money)
 - **Getting started**: [What is Archon?](https://archon.quest/docs/what-is-archon/) · [What does it cost?](https://archon.quest/pricing/) · [How do I set it up?](https://archon.quest/docs/getting-started/)
 - **Safety**: [How does Archon keep my money safe?](https://archon.quest/safety/) · [Can a trading bot withdraw your money?](https://archon.quest/docs/guides/can-a-trading-bot-withdraw-your-money/) · [What can a Hyperliquid API wallet do?](https://archon.quest/docs/guides/hyperliquid-api-wallet/)
 - **Choosing a bot**: [How do I choose a Hyperliquid trading bot?](https://archon.quest/docs/guides/hyperliquid-trading-bot/) · [Bots, copy trading or vaults?](https://archon.quest/docs/guides/hyperliquid-bots-copy-trading-vaults/) · [Do AI trading bots work?](https://archon.quest/docs/guides/do-ai-trading-bots-work/)
