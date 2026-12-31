@@ -330,9 +330,6 @@ money.
 little. A strategy as good as its test still falls a little past its old worst now and then. A fall half as deep
 again is a clear warning.
 
-A hosted account can run the same trial with real orders on Hyperliquid's test network. Its return is
-written beside the score and doesn't decide anything.
-
 In the code: [`windows.py`](../src/archon_judge/windows.py).
 
 ## Every number in one place
