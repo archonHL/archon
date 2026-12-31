@@ -154,7 +154,7 @@ you use them.
 
 ## Questions people ask
 
-- **Before you pay**: [Is Archon legit? How do I check?](https://archon.quest/docs/is-archon-legit/) · [Are the results real money?](https://archon.quest/docs/is-archon-legit/#are-the-results-real-money)
+- **Before you pay**: [Is Archon legit? How do I check?](https://archon.quest/docs/is-archon-legit/) · [Are the results real money?](https://archon.quest/docs/is-archon-legit/#are-the-results-real-money) · [Could it be luck? Our own audit](https://archon.quest/docs/is-archon-legit/#could-it-be-luck)
 - **Getting started**: [What is Archon?](https://archon.quest/docs/what-is-archon/) · [What does it cost?](https://archon.quest/pricing/) · [How do I set it up?](https://archon.quest/docs/getting-started/)
 - **Safety**: [How does Archon keep my money safe?](https://archon.quest/safety/) · [Can a trading bot withdraw your money?](https://archon.quest/docs/guides/can-a-trading-bot-withdraw-your-money/) · [What can a Hyperliquid API wallet do?](https://archon.quest/docs/guides/hyperliquid-api-wallet/)
 - **Choosing a bot**: [How do I choose a Hyperliquid trading bot?](https://archon.quest/docs/guides/hyperliquid-trading-bot/) · [Bots, copy trading or vaults?](https://archon.quest/docs/guides/hyperliquid-bots-copy-trading-vaults/) · [Do AI trading bots work?](https://archon.quest/docs/guides/do-ai-trading-bots-work/)
