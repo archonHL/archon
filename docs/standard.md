@@ -279,8 +279,9 @@ It also can't have lost money, or ended flat, in a finished live trial while fal
 A strategy moves between the tiers as the count of tries grows. If it fails R1 anywhere, it isn't
 listed. Nothing keeps the list full: when no strategy qualifies, it's empty.
 
-A portfolio of several strategies always shows as Early, even when it passes S2. The count takes it as one
-try, but its parts were picked on the same past prices it's tested on.
+Prices that helped choose a portfolio's parts can't prove the combination. For Proven, the desk repeats S2
+on at least 548 complete days on each dataset, starting at the first UTC midnight after it
+registered the portfolio. The original verdict and the checks for Early still use the full test.
 
 <details>
 <summary>Independent bets, ranking and what Hosted offers</summary>
